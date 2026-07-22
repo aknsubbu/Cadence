@@ -15,7 +15,7 @@ import Foundation
 import SwiftData
 
 @Model
-nonisolated final class NoteIndex {
+final nonisolated class NoteIndex {
     /// Vault-relative POSIX path to the note. Natural identity for this cache row.
     var filePath: String = ""
     var title: String = ""
@@ -23,6 +23,9 @@ nonisolated final class NoteIndex {
     var courseCode: String = ""
     var tags: [String] = []
     var wikilinks: [String] = []
+    /// Ordered heading texts (H1–H6) parsed from the note body. Mirrors the note's
+    /// outline for the detail pane; part of the file-derived, rebuildable cache.
+    var headers: [String] = []
     var lastModified: Date = Date.now
 
     init(
@@ -31,6 +34,7 @@ nonisolated final class NoteIndex {
         courseCode: String = "",
         tags: [String] = [],
         wikilinks: [String] = [],
+        headers: [String] = [],
         lastModified: Date = .now
     ) {
         self.filePath = filePath
@@ -38,6 +42,7 @@ nonisolated final class NoteIndex {
         self.courseCode = courseCode
         self.tags = tags
         self.wikilinks = wikilinks
+        self.headers = headers
         self.lastModified = lastModified
     }
 }

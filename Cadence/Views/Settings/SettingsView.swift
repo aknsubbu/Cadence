@@ -28,6 +28,8 @@ struct SettingsView: View {
 
             CalendarSyncSettingsSection()
 
+            ObsidianSettingsSection()
+
             VersionControlSettingsSection()
         }
         .formStyle(.grouped)

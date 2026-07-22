@@ -63,11 +63,16 @@ private struct RootPreview: View {
                 modelContext: container.mainContext,
                 publisher: publisher
             )
+            let notesIndex = NotesIndexModel(
+                vaultManager: vault,
+                modelContext: container.mainContext
+            )
             RootView()
                 .environment(vault)
                 .environment(calendarSync)
                 .environment(publisher)
                 .environment(versionControl)
+                .environment(notesIndex)
         } else {
             Text("Preview container unavailable")
         }
