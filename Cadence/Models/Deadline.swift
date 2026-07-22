@@ -5,15 +5,17 @@
 //  User-authored app state. CloudKit-eligible model group (see PersistenceController).
 //  References its course via the `courseCode` string, not a @Relationship.
 //
-//  Deferred: export-on-write to deadlines.json is defined in docs/on-disk-format.md
-//  and targeted at Sprint 5; not implemented in Sprint 0.
+//  Export-on-write (Sprint 5): serialized to <vault>/<courseCode>/deadlines.json on
+//  each commit pass (Services/VaultExporter.swift; format in docs/on-disk-format.md).
+//  The exporter reads a fixed snapshot of the format-doc fields only, so a
+//  machine-local field added here (e.g. an EventKit identifier) will NOT reach disk.
 //
 
 import Foundation
 import SwiftData
 
 @Model
-nonisolated final class Deadline {
+final nonisolated class Deadline {
     /// Stable identity for JSON export and re-import matching.
     var id: UUID = UUID()
     /// Join key to a `Course.code`.

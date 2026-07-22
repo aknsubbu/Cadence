@@ -1,10 +1,15 @@
 # Cadence — On-Disk File Formats
 
-Status: **schema defined (Sprint 0), writer/reader deferred.**
+Status: **schema defined (Sprint 0); writer implemented (Sprint 5); reader/import
+still deferred.** `Course` → `course.yaml` and `Deadline` → `deadlines.json` are now
+written on every debounced commit pass (see `Cadence/Services/VaultExporter.swift`).
+The reverse direction — importing/reconciling these files back into the SwiftData
+store, including the on-read `courseCode`-matches-folder validation described below —
+is still future work. `Topic` serialization remains unspecified (Sprint 6).
 
 This document defines how Cadence's *user-authored* models serialize to plain files
 in the vault, so that "plain files are the source of truth" (CLAUDE.md) holds. The
-formats are fixed now; the code that reads and writes them is **not yet implemented**.
+formats are fixed; the writer honors them exactly, and the reader will too.
 
 ## Why this exists / the deferred gap
 
@@ -13,11 +18,11 @@ In Sprint 0 the three user-authored models — `Course`, `Deadline`, `Topic` —
 "files are the source of truth" philosophy. Defining the formats now (and freezing
 the field names/types) lets a later sprint add export-on-write without a redesign.
 
-**Target sprint for the writer/reader: Sprint 5 (Version Control Layer).** That is
-when the app first begins writing into the vault (debounced git commits), so it is
-the natural place to also materialize user-authored state to disk in the same pass.
-If a maintainer judges another sprint more natural, update this line explicitly
-rather than letting the target drift silently.
+**The writer landed in Sprint 5 (Version Control Layer)**, as targeted — the app
+materializes user-authored state to disk in the same debounced pass that commits it
+(`Cadence/Services/VaultExporter.swift`). The **reader/import** direction (loading
+these files back into the store, with the folder-match validation below) is still
+future work and can land whenever re-import/rebuild is needed.
 
 The file-derived models (`NoteIndex`, `ResourceItem`) are **not** covered here —
 they are caches rebuilt *from* files, never serialized *to* their own files.
