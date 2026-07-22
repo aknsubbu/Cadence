@@ -129,4 +129,47 @@ struct GitServiceTests {
             try await git.push(at: dir)
         }
     }
+
+    // MARK: - GitVaultCommitter (export ↔ git seam)
+
+    @Test func committerExportsThenCommitsInOnePass() async throws {
+        guard await git.isGitAvailable() else { return }
+        let dir = try await makeRepo()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let committer = GitVaultCommitter()
+        let course = CourseSnapshot(
+            id: UUID(),
+            code: "FundAlgo",
+            name: "Fundamental Algorithms",
+            defaultInstructor: "",
+            colorHex: "#4E9AE7",
+            sessions: []
+        )
+        let snapshot = VaultSnapshot(courses: [course], deadlines: [])
+
+        let result = await committer.commit(snapshot: snapshot, message: "Add course: FundAlgo", vaultURL: dir)
+        #expect(result == .committed(message: "Add course: FundAlgo"))
+        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("FundAlgo/course.yaml").path))
+
+        // The pass committed everything, so the tree is now clean.
+        #expect(try await git.commitAll(message: "noop", at: dir) == .nothingToCommit)
+    }
+
+    @Test func committerReportsFailureWhenVaultIsNotARepo() async throws {
+        guard await git.isGitAvailable() else { return }
+        let dir = try makeTempDir() // NOT a git repo
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let committer = GitVaultCommitter()
+        let course = CourseSnapshot(id: UUID(), code: "ML", name: "ML", defaultInstructor: "", colorHex: "#4E9AE7", sessions: [])
+        let result = await committer.commit(snapshot: VaultSnapshot(courses: [course], deadlines: []), message: "x", vaultURL: dir)
+
+        // Files are still written (source of truth), but the commit is reported failed.
+        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("ML/course.yaml").path))
+        guard case .failed = result else {
+            Issue.record("Expected .failed for a non-repo vault, got \(result)")
+            return
+        }
+    }
 }
