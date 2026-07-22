@@ -129,6 +129,66 @@ struct VaultExporterTests {
         #expect(decoded == [deadline])
     }
 
+    // MARK: - deadlines.json completedDate (Sprint 8)
+
+    @Test func deadlinesJSONOmitsCompletedDateKeyWhenNil() throws {
+        let deadline = try DeadlineExportSnapshot(
+            id: UUID(uuidString: "9F2A0000-0000-4000-8000-000000000003") ?? UUID(),
+            courseCode: "FundAlgo",
+            title: "Problem Set 4",
+            dueDate: fixedDate("2026-03-21T23:59:00Z"),
+            isComplete: false,
+            completedDate: nil
+        )
+        let data = try exporter.deadlinesJSON(for: [deadline])
+        let text = String(decoding: data, as: UTF8.self)
+        // Raw-string check: the key must not appear at all, not just be null.
+        #expect(!text.contains("completedDate"))
+    }
+
+    @Test func deadlinesJSONIncludesCompletedDateKeyWhenSet() throws {
+        let deadline = try DeadlineExportSnapshot(
+            id: UUID(uuidString: "9F2A0000-0000-4000-8000-000000000004") ?? UUID(),
+            courseCode: "FundAlgo",
+            title: "Problem Set 5",
+            dueDate: fixedDate("2026-03-28T23:59:00Z"),
+            isComplete: true,
+            completedDate: fixedDate("2026-03-27T10:15:00Z")
+        )
+        let data = try exporter.deadlinesJSON(for: [deadline])
+        let text = String(decoding: data, as: UTF8.self)
+        #expect(text.contains("\"completedDate\" : \"2026-03-27T10:15:00Z\""))
+    }
+
+    @Test func deadlinesJSONWithCompletedDateRoundTrips() throws {
+        let deadline = try DeadlineExportSnapshot(
+            id: UUID(),
+            courseCode: "FundAlgo",
+            title: "Final Exam",
+            dueDate: fixedDate("2026-05-01T09:00:00Z"),
+            isComplete: true,
+            completedDate: fixedDate("2026-04-30T20:00:00Z")
+        )
+        let data = try exporter.deadlinesJSON(for: [deadline])
+        let decoded = try exporter.decodeDeadlines(fromJSON: data)
+        #expect(decoded == [deadline])
+        #expect(decoded.first?.completedDate == deadline.completedDate)
+    }
+
+    @Test func deadlinesJSONWithoutCompletedDateRoundTripsToNil() throws {
+        let deadline = try DeadlineExportSnapshot(
+            id: UUID(),
+            courseCode: "FundAlgo",
+            title: "PS1",
+            dueDate: fixedDate("2026-02-01T23:59:00Z"),
+            isComplete: false,
+            completedDate: nil
+        )
+        let data = try exporter.deadlinesJSON(for: [deadline])
+        let decoded = try exporter.decodeDeadlines(fromJSON: data)
+        #expect(decoded.first?.completedDate == nil)
+    }
+
     @Test func deadlinesJSONIsOrderStableRegardlessOfInputOrder() throws {
         let a = DeadlineExportSnapshot(id: UUID(uuidString: "00000000-0000-4000-8000-00000000000A") ?? UUID(), courseCode: "C", title: "A", dueDate: .now, isComplete: false)
         let b = DeadlineExportSnapshot(id: UUID(uuidString: "00000000-0000-4000-8000-00000000000B") ?? UUID(), courseCode: "C", title: "B", dueDate: .now, isComplete: false)

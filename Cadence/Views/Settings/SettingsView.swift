@@ -30,6 +30,8 @@ struct SettingsView: View {
 
             ObsidianSettingsSection()
 
+            NotificationSettingsSection()
+
             VersionControlSettingsSection()
         }
         .formStyle(.grouped)
@@ -88,11 +90,14 @@ private struct SettingsPreview: View {
                 modelContext: container.mainContext,
                 publisher: publisher
             )
+            let notificationManager = NotificationManager(modelContext: container.mainContext)
             SettingsView()
                 .environment(vault)
                 .environment(CalendarSyncManager())
                 .environment(publisher)
                 .environment(versionControl)
+                .environment(notificationManager)
+                .modelContainer(container)
         } else {
             Text("Preview container unavailable")
         }

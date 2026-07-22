@@ -125,6 +125,69 @@ folder name: the file stays self-describing if copied out of the vault (grep-abl
 survives the app disappearing). On read it MUST match the containing folder;
 mismatches are an index error to surface, with the folder name winning.
 
+**`completedDate` (Sprint 8, optional).** When a deadline is completed, its record
+also carries the moment completion happened:
+
+```json
+{
+  "id": "9F2A...",
+  "courseCode": "FundAlgo",
+  "title": "Problem Set 3",
+  "dueDate": "2026-03-14T23:59:00Z",
+  "isComplete": true,
+  "completedDate": "2026-03-13T18:04:00Z"
+}
+```
+
+Same ISO-8601-with-explicit-offset convention as `dueDate`. The key is **omitted
+entirely** when there is no completion date — an incomplete deadline, or a
+deadline completed before this field existed (see `Deadline.completedDate` and
+`Cadence/Services/CourseAnalytics.swift`, which treats an omitted `completedDate`
+on a completed deadline as "on-time unknown" rather than fabricating a value).
+
+---
+
+## `reviews.jsonl` (one per course folder, append-only)
+
+Introduced in Sprint 8 (spec §3.9 analytics — "reviews completed"). Plain JSON
+Lines (one JSON object per line, no enclosing array) so appending a graded review
+never requires rewriting the whole file. Written by
+`Cadence/Services/ReviewEventLog.swift` at grade time (`Cadence/Views/Review/ReviewView.swift`),
+alongside the existing `topics.json` sidecar written by `VaultExporter`'s commit
+pass. `reviews.jsonl` is NOT written by `VaultExporter`/the commit pass itself — it
+isn't a reconstructable snapshot of current SwiftData state the way `topics.json`
+is; it's an append-only lifetime log. The existing debounced auto-commit still
+picks it up (`git add -A` sweeps any changed file in the vault), so no new
+`VaultChangeKind` was added for it.
+
+One line:
+
+```json
+{"courseCode":"FundAlgo","grade":"good","reviewedOn":"2026-07-22T14:03:00Z","topicID":"5A1B..."}
+```
+
+| JSON key     | Meaning                                                        |
+| ------------ | ---------------------------------------------------------------|
+| `courseCode` | == the containing folder name (same convention as `deadlines.json`/`topics.json`) |
+| `grade`      | Lowercase `SM2Grade` case name: `again` \| `hard` \| `good` \| `easy` |
+| `reviewedOn` | ISO-8601 with explicit offset, the moment the grade was recorded |
+| `topicID`    | UUID string of the graded `Topic`                              |
+
+Format rules:
+- **Sorted keys** per line (`.sortedKeys`, no `.prettyPrinted` — pretty-printing
+  would break one-object-per-line).
+- **Append-only.** Existing lines are never rewritten or reordered; a new grade is
+  one new line at the end of the file.
+- **Malformed-line tolerant.** The reader (`ReviewEventLog.read`) skips any line
+  that fails to parse (bad JSON, unknown grade, non-UUID `topicID`) rather than
+  failing the whole read — one corrupted line must not hide every other review.
+- **Non-blocking writer.** A failed append (no vault configured, disk error) is
+  swallowed at the write site; grading a topic must always fully succeed in the
+  app regardless of whether this log write lands.
+- **Counting starts at Sprint 8.** Grades recorded before this sprint shipped are
+  not in the log and are not counted by `CourseAnalytics` — this is a deliberate,
+  honest gap, not a bug to "fix" by backfilling fabricated history.
+
 ---
 
 ## `topics.json` (one per course folder)

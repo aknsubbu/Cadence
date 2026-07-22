@@ -181,6 +181,7 @@ struct DeadlinesView: View {
 
     private func toggleComplete(_ deadline: Deadline) {
         deadline.isComplete.toggle()
+        deadline.completedDate = deadline.isComplete ? .now : nil
         do {
             try modelContext.save()
         } catch {

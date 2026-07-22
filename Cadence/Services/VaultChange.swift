@@ -41,24 +41,33 @@ protocol VaultChangeSource: AnyObject {
     func stop()
 }
 
-/// The shared hub every producer reports into and the coordinator subscribes to.
+/// The shared hub every producer reports into and every consumer subscribes to.
 /// Main-actor because in-app call sites report on the main actor after a SwiftData
 /// save; background sources hop to the main actor before reporting.
+///
+/// Multicast: more than one consumer needs every change (Sprint 5's
+/// `CommitCoordinator` for auto-commit, Sprint 7's `NotificationManager` for
+/// reschedule-on-course-change), so `subscribe` appends rather than overwrites.
+/// Each call returns nothing to unsubscribe by design — every current subscriber
+/// lives for the app's lifetime, mirroring the rest of this file's "simple over
+/// general" bias.
 @MainActor
 @Observable
 final class VaultChangePublisher {
-    @ObservationIgnored private var handler: ((VaultChangeKind) -> Void)?
+    @ObservationIgnored private var handlers: [(VaultChangeKind) -> Void] = []
 
     init() {}
 
-    /// The coordinator installs its enqueue here.
+    /// Registers a consumer. Order of delivery matches subscription order.
     func subscribe(_ handler: @escaping (VaultChangeKind) -> Void) {
-        self.handler = handler
+        handlers.append(handler)
     }
 
-    /// Called by any producer to report a change.
+    /// Called by any producer to report a change; fans out to every subscriber.
     func record(_ kind: VaultChangeKind) {
-        handler?(kind)
+        for handler in handlers {
+            handler(kind)
+        }
     }
 }
 

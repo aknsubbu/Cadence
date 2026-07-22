@@ -5,11 +5,19 @@
 //  App entry point. Owns the SwiftData container (two configurations, see
 //  PersistenceController) and the shared VaultManager/CalendarSyncManager,
 //  injecting them plus the Sprint 5 version-control stack (VaultChangePublisher +
-//  VersionControlModel) into the environment for every view.
+//  VersionControlModel) and the Sprint 7 NotificationManager into the
+//  environment for every view/scene.
+//
+//  Two scenes share one `modelContainer`: the main `WindowGroup` (given an
+//  explicit id so the menu bar's "Open Cadence" button can focus it via
+//  `openWindow(id:)`) and Sprint 7's `MenuBarExtra`, which needs the same
+//  container applied to it directly — a scene's `@Query` views only see a
+//  container that scene itself was given, not one attached to a sibling scene.
 //
 
 import SwiftData
 import SwiftUI
+import UserNotifications
 
 @main
 struct CadenceApp: App {
@@ -18,6 +26,7 @@ struct CadenceApp: App {
     @State private var changePublisher: VaultChangePublisher
     @State private var versionControl: VersionControlModel
     @State private var notesIndex: NotesIndexModel
+    @State private var notificationManager: NotificationManager
     private let modelContainer: ModelContainer
 
     init() {
@@ -42,23 +51,74 @@ struct CadenceApp: App {
             vaultManager: vault,
             modelContext: container.mainContext
         )
+        let notificationManagerModel = NotificationManager(modelContext: container.mainContext)
+        notificationManagerModel.subscribeToVaultChanges(publisher)
+
         _vaultManager = State(initialValue: vault)
         _changePublisher = State(initialValue: publisher)
         _versionControl = State(initialValue: versionControlModel)
         _notesIndex = State(initialValue: notesIndexModel)
+        _notificationManager = State(initialValue: notificationManagerModel)
     }
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: AppSection.mainWindowID) {
             RootView()
                 .environment(vaultManager)
                 .environment(calendarSyncManager)
                 .environment(changePublisher)
                 .environment(versionControl)
                 .environment(notesIndex)
+                .environment(notificationManager)
                 .task { versionControl.activate() }
                 .task { notesIndex.activate() }
+                .task { await notificationManager.activate() }
+                // Theme.swift is a dark-only palette (spec §3.10: "Dark mode as
+                // default theme"); pinning the color scheme stops system chrome
+                // (scrollbars, native controls) from clashing when the Mac is set
+                // to light mode. No appearance picker — dark is the only theme.
+                .preferredColorScheme(.dark)
         }
         .modelContainer(modelContainer)
+
+        MenuBarExtra {
+            MenuBarContentView()
+                .preferredColorScheme(.dark)
+        } label: {
+            MenuBarLabel()
+        }
+        .menuBarExtraStyle(.window)
+        .modelContainer(modelContainer)
+    }
+}
+
+/// The menu bar item's title view: an SF Symbol plus the due-today count (spec
+/// §3.7). Kept minimal and `@Query`-driven, mirroring `MenuBarContentView`.
+///
+/// Deliberately NOT a `TimelineView`: the due-today count only needs to update
+/// when the underlying data changes (already driven by `@Query`), not once a
+/// second/minute. A `TimelineView(.periodic(from: .now, ...))` re-captures a
+/// fresh `.now` every time `MenuBarExtraController` re-renders the status item
+/// (which SwiftUI does eagerly for menu bar buttons), which recreates the
+/// schedule and fires again immediately — a busy-render loop that pins the
+/// main thread and starves app launch. The popover's live countdown lives in
+/// `MenuBarContentView` instead, which doesn't have this constraint.
+private struct MenuBarLabel: View {
+    @Query(sort: \Course.name) private var courses: [Course]
+    @Query(sort: \Deadline.dueDate) private var deadlines: [Deadline]
+    @Query(sort: \Topic.nextReviewDate) private var topics: [Topic]
+
+    var body: some View {
+        let summary = MenuBarSummaryBuilder.summary(
+            courses: UpcomingSession.all(from: courses),
+            deadlines: deadlines.map(DeadlineSnapshot.init),
+            topics: topics.map(ReviewTopicSnapshot.init),
+            now: .now
+        )
+        Label {
+            Text(summary.dueTodayCount > 0 ? "\(summary.dueTodayCount)" : "")
+        } icon: {
+            Image(systemName: "graduationcap.fill")
+        }
     }
 }

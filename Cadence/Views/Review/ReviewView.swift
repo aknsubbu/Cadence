@@ -8,6 +8,11 @@
 //  state back onto the `Topic`, saves, and reports `.topicChanged` so the change flows
 //  to `topics.json` and is committed (each grade must reach disk — no silent loss).
 //
+//  Sprint 8 (spec §3.9): after a successful save, also appends the grade to
+//  `ReviewEventLog` (the lifetime "reviews completed" record analytics reads —
+//  `Topic.reviewCount` can't answer that, see Topic.swift). Non-blocking: a failed
+//  log write never affects the grade itself.
+//
 //  Deep-linking reuses the Sprint 4 `ObsidianLinkBuilder` (file-level `obsidian://open`
 //  only; Advanced URI stays undecided, spec §9). A topic whose backing note has left
 //  the index is surfaced as "dangling" but never auto-deleted.
@@ -175,6 +180,10 @@ struct ReviewView: View {
         do {
             try modelContext.save()
             changePublisher.record(.topicChanged(courseCode: topic.courseCode))
+            ReviewEventLog.append(
+                ReviewEventSnapshot(courseCode: topic.courseCode, grade: grade, reviewedOn: .now, topicID: topic.id),
+                vaultURL: vaultManager.currentVaultURL
+            )
         } catch {
             // Leave the topic in the queue; a failed save must not silently advance it.
         }

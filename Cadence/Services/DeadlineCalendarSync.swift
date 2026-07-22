@@ -25,6 +25,10 @@ nonisolated struct DeadlineSnapshot: Identifiable, Hashable, Sendable {
     var title: String
     var dueDate: Date
     var isComplete: Bool
+    /// When completion happened (Sprint 8 analytics); `nil` if incomplete, or if
+    /// completed before this field existed. See `Deadline.completedDate`. Defaulted
+    /// so existing call sites (calendar-sync tests predating Sprint 8) still compile.
+    var completedDate: Date? = nil
     /// `nil` means "no calendar event linked yet".
     var eventIdentifier: String?
 }
@@ -42,6 +46,7 @@ extension DeadlineSnapshot {
         title = deadline.title
         dueDate = deadline.dueDate
         isComplete = deadline.isComplete
+        completedDate = deadline.completedDate
         eventIdentifier = deadline.eventIdentifier
     }
 }

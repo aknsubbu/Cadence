@@ -39,6 +39,7 @@ struct RootView: View {
         case .resources: ResourcesView()
         case .notes: NotesView()
         case .review: ReviewView()
+        case .analytics: AnalyticsView()
         case .settings: SettingsView()
         }
     }

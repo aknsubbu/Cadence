@@ -166,7 +166,8 @@ enum VaultSnapshotBuilder {
             courseCode: deadline.courseCode,
             title: deadline.title,
             dueDate: deadline.dueDate,
-            isComplete: deadline.isComplete
+            isComplete: deadline.isComplete,
+            completedDate: deadline.completedDate
         )
     }
 

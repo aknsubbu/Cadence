@@ -60,6 +60,10 @@ nonisolated struct DeadlineExportSnapshot: Sendable, Equatable {
     var title: String
     var dueDate: Date
     var isComplete: Bool
+    /// When completion happened (Sprint 8 analytics). `nil` omits the key from
+    /// deadlines.json entirely — see docs/on-disk-format.md. Defaulted so every
+    /// pre-Sprint-8 call site (tests, existing snapshots) still compiles.
+    var completedDate: Date? = nil
 }
 
 nonisolated struct TopicExportSnapshot: Sendable, Equatable {
@@ -159,7 +163,8 @@ nonisolated struct VaultExporter: Sendable {
                     courseCode: $0.courseCode,
                     title: $0.title,
                     dueDate: $0.dueDate,
-                    isComplete: $0.isComplete
+                    isComplete: $0.isComplete,
+                    completedDate: $0.completedDate
                 )
             }
         let encoder = JSONEncoder()
@@ -288,7 +293,8 @@ nonisolated struct VaultExporter: Sendable {
                 courseCode: dto.courseCode,
                 title: dto.title,
                 dueDate: dto.dueDate,
-                isComplete: dto.isComplete
+                isComplete: dto.isComplete,
+                completedDate: dto.completedDate
             )
         }
     }
@@ -347,6 +353,11 @@ nonisolated struct VaultExporter: Sendable {
         let title: String
         let dueDate: Date
         let isComplete: Bool
+        /// Optional: `Codable` synthesis uses `encodeIfPresent`/`decodeIfPresent`
+        /// for `Optional`-typed stored properties, so `nil` omits the key on
+        /// encode and a missing key decodes to `nil` — exactly the on-disk-format.md
+        /// "include when non-nil, omit when nil" rule, with no manual encode/decode.
+        let completedDate: Date?
     }
 
     private struct TopicFileDTO: Codable {

@@ -3,18 +3,23 @@
 //  Cadence
 //
 //  The top-level sidebar sections, derived from the spec's Tier-1 feature list.
-//  (Menu bar §3.7 is not a sidebar section; Analytics §3.9 arrives in Sprint 8.)
+//  (Menu bar §3.7 is not a sidebar section.) Analytics §3.9 landed in Sprint 8.
 //
 
 import Foundation
 
 enum AppSection: String, CaseIterable, Identifiable {
+    /// Shared `WindowGroup` id for the main window, so other scenes (Sprint 7's
+    /// `MenuBarExtra`) can focus it via `openWindow(id:)`.
+    static let mainWindowID = "main"
+
     case today
     case schedule
     case deadlines
     case resources
     case notes
     case review
+    case analytics
     case settings
 
     var id: String {
@@ -29,6 +34,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .resources: "Resources"
         case .notes: "Notes & Search"
         case .review: "Review"
+        case .analytics: "Analytics"
         case .settings: "Settings"
         }
     }
@@ -41,6 +47,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .resources: "folder"
         case .notes: "note.text"
         case .review: "brain.head.profile"
+        case .analytics: "chart.bar.xaxis"
         case .settings: "gearshape"
         }
     }
