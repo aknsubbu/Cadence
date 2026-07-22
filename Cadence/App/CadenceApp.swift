@@ -4,7 +4,8 @@
 //
 //  App entry point. Owns the SwiftData container (two configurations, see
 //  PersistenceController) and the shared VaultManager/CalendarSyncManager,
-//  injecting all three into the environment for every view.
+//  injecting them plus the Sprint 5 version-control stack (VaultChangePublisher +
+//  VersionControlModel) into the environment for every view.
 //
 
 import SwiftData
@@ -12,18 +13,33 @@ import SwiftUI
 
 @main
 struct CadenceApp: App {
-    @State private var vaultManager = VaultManager()
+    @State private var vaultManager: VaultManager
     @State private var calendarSyncManager = CalendarSyncManager()
+    @State private var changePublisher: VaultChangePublisher
+    @State private var versionControl: VersionControlModel
     private let modelContainer: ModelContainer
 
     init() {
+        let container: ModelContainer
         do {
-            modelContainer = try PersistenceController.makeContainer()
+            container = try PersistenceController.makeContainer()
         } catch {
             // The local store is unrecoverable at launch. This is loud (a crash),
             // never a silent fallback to an in-memory store that would drop data.
             fatalError("Cadence could not open its data store: \(error)")
         }
+        modelContainer = container
+
+        let vault = VaultManager()
+        let publisher = VaultChangePublisher()
+        let versionControlModel = VersionControlModel(
+            vaultManager: vault,
+            modelContext: container.mainContext,
+            publisher: publisher
+        )
+        _vaultManager = State(initialValue: vault)
+        _changePublisher = State(initialValue: publisher)
+        _versionControl = State(initialValue: versionControlModel)
     }
 
     var body: some Scene {
@@ -31,6 +47,9 @@ struct CadenceApp: App {
             RootView()
                 .environment(vaultManager)
                 .environment(calendarSyncManager)
+                .environment(changePublisher)
+                .environment(versionControl)
+                .task { versionControl.activate() }
         }
         .modelContainer(modelContainer)
     }

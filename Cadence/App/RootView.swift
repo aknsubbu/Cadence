@@ -6,6 +6,7 @@
 //  section is an empty-state stub in Sprint 0 except Settings (functional v0).
 //
 
+import SwiftData
 import SwiftUI
 
 struct RootView: View {
@@ -21,6 +22,11 @@ struct RootView: View {
             .navigationSplitViewColumnWidth(min: 200, ideal: 220)
         } detail: {
             detail(for: selection ?? .today)
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        VersionControlIndicator()
+                    }
+                }
         }
     }
 
@@ -39,7 +45,31 @@ struct RootView: View {
 }
 
 #Preview {
-    RootView()
-        .environment(VaultManager())
-        .environment(CalendarSyncManager())
+    RootPreview()
+}
+
+/// Preview wrapper: builds the full app environment off an in-memory container.
+/// Isolated in its own view so the container failure path stays out of `RootView`.
+private struct RootPreview: View {
+    @State private var vault = VaultManager()
+    @State private var calendarSync = CalendarSyncManager()
+    @State private var publisher = VaultChangePublisher()
+    @State private var container = try? PersistenceController.makeContainer(inMemory: true, storeNamePrefix: "Preview")
+
+    var body: some View {
+        if let container {
+            let versionControl = VersionControlModel(
+                vaultManager: vault,
+                modelContext: container.mainContext,
+                publisher: publisher
+            )
+            RootView()
+                .environment(vault)
+                .environment(calendarSync)
+                .environment(publisher)
+                .environment(versionControl)
+        } else {
+            Text("Preview container unavailable")
+        }
+    }
 }

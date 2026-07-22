@@ -16,10 +16,11 @@
 //  A SwiftData @Relationship cannot cross a ModelConfiguration boundary, which is
 //  exactly why cross-group joins use loose `courseCode`/`filePath` strings.
 //
-//  NOTE (deferred, ~Sprint 5): the app does not yet write the user-authored models
-//  back out to course.yaml / deadlines.json (format: docs/on-disk-format.md). Until
-//  that writer lands, Course/Deadline/Topic exist only in this store — a known,
-//  tracked gap in the "plain files are the source of truth" philosophy.
+//  NOTE (Sprint 5): the file-export writer now materializes Course and Deadline back
+//  out to course.yaml / deadlines.json (see Services/VaultExporter.swift, format:
+//  docs/on-disk-format.md) on each debounced commit pass, so those models are no
+//  longer store-only. Topic serialization remains deferred to Sprint 6 (its on-disk
+//  format is intentionally still open).
 //
 
 import Foundation

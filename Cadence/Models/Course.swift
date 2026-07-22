@@ -15,18 +15,18 @@
 //  @Attribute(.unique). `code` uniqueness is enforced in app logic (Sprint 1),
 //  never as a schema constraint (CloudKit forbids unique constraints).
 //
-//  Deferred: export-on-write to course.yaml is NOT implemented in Sprint 0. Format
-//  is defined in docs/on-disk-format.md; the writer is targeted at Sprint 5 (the
-//  version-control layer, when vault writes begin). Until then this record lives
-//  only in SwiftData — a known, tracked temporary gap in the "files are the source
-//  of truth" philosophy.
+//  Export-on-write: implemented in Sprint 5. This record is serialized to
+//  <vault>/<code>/course.yaml on each debounced commit pass (see
+//  Services/VaultExporter.swift; format in docs/on-disk-format.md). The exporter
+//  reads a snapshot of the named fields below — never reflection — so any
+//  machine-local field added later never leaks to disk.
 //
 
 import Foundation
 import SwiftData
 
 @Model
-nonisolated final class Course {
+final nonisolated class Course {
     /// Stable identity for JSON/YAML export and re-import matching.
     var id: UUID = UUID()
     /// Canonical join key. Equals the course's folder name in the vault.
