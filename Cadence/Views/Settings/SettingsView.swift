@@ -8,6 +8,7 @@
 //  Obsidian vault name, etc.) are added by their respective sprints.
 //
 
+import SwiftData
 import SwiftUI
 
 struct SettingsView: View {
@@ -24,6 +25,9 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+
+            // Sprint 5 — self-contained; safe to reorder relative to other sections.
+            VersionControlSettingsSection()
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
@@ -66,6 +70,27 @@ struct SettingsView: View {
 }
 
 #Preview {
-    SettingsView()
-        .environment(VaultManager())
+    SettingsPreview()
+}
+
+private struct SettingsPreview: View {
+    @State private var vault = VaultManager()
+    @State private var publisher = VaultChangePublisher()
+    @State private var container = try? PersistenceController.makeContainer(inMemory: true, storeNamePrefix: "SettingsPreview")
+
+    var body: some View {
+        if let container {
+            let versionControl = VersionControlModel(
+                vaultManager: vault,
+                modelContext: container.mainContext,
+                publisher: publisher
+            )
+            SettingsView()
+                .environment(vault)
+                .environment(publisher)
+                .environment(versionControl)
+        } else {
+            Text("Preview container unavailable")
+        }
+    }
 }
