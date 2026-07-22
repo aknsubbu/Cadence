@@ -2,10 +2,10 @@
 //  TodayView.swift
 //  Cadence
 //
-//  The app's default landing screen (spec §3.2): today's classes plus the live
-//  next-class countdown, and two stub sections ("Deadlines Due" / "Reviews
-//  Due") that stay empty-state placeholders until Sprints 2 and 6 build real
-//  Deadline/Topic data — this view intentionally does not read those models.
+//  The app's default landing screen (spec §3.2): today's classes, deadlines due
+//  today plus overdue-incomplete ones (Sprint 2, real Deadline data), and a
+//  "Reviews Due" stub that stays an empty-state placeholder until Sprint 6
+//  builds real Topic data — this view intentionally does not read that model.
 //
 
 import SwiftData
@@ -13,9 +13,14 @@ import SwiftUI
 
 struct TodayView: View {
     @Query(sort: \Course.name) private var courses: [Course]
+    @Query(sort: \Deadline.dueDate) private var deadlines: [Deadline]
 
     private var todaySessions: [UpcomingSession] {
         NextClassCalculator.sessions(among: UpcomingSession.all(from: courses), onSameDayAs: .now)
+    }
+
+    private var deadlinesDueToday: [DeadlineSnapshot] {
+        DeadlineListLogic.dueTodayOrOverdue(deadlines.map(DeadlineSnapshot.init), now: .now)
     }
 
     var body: some View {
@@ -28,11 +33,7 @@ struct TodayView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
 
                     VStack(spacing: 16) {
-                        placeholderCard(
-                            icon: "checklist",
-                            title: "Deadlines Due",
-                            message: "Deadline tracking is coming in a future update."
-                        )
+                        deadlinesDueCard
                         placeholderCard(
                             icon: "brain.head.profile",
                             title: "Reviews Due",
@@ -45,6 +46,64 @@ struct TodayView: View {
             .padding(24)
         }
         .navigationTitle("Today")
+    }
+
+    private var deadlinesDueCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "checklist")
+                    .foregroundStyle(CadenceColor.textTertiary)
+                Text("Deadlines Due")
+                    .font(.system(.subheadline, design: .default, weight: .bold))
+                    .foregroundStyle(CadenceColor.textSecondary)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+
+            Rectangle().fill(CadenceColor.border).frame(height: 1)
+
+            if deadlinesDueToday.isEmpty {
+                Text("Nothing due today. \u{1F389}")
+                    .font(.subheadline)
+                    .foregroundStyle(CadenceColor.textTertiary)
+                    .padding(18)
+            } else {
+                ForEach(deadlinesDueToday) { deadline in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(deadline.title)
+                                .font(.system(.subheadline, design: .default, weight: .semibold))
+                                .foregroundStyle(CadenceColor.textPrimary)
+                            Text(courseName(for: deadline.courseCode))
+                                .font(.caption)
+                                .foregroundStyle(CadenceColor.textSecondary)
+                        }
+                        Spacer()
+                        Text(DeadlineListLogic.countdownText(for: deadline, now: .now))
+                            .font(.system(.caption, weight: .semibold))
+                            .foregroundStyle(DeadlineListLogic.isOverdue(deadline, now: .now) ? .red : CadenceColor.accent)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+
+                    if deadline.id != deadlinesDueToday.last?.id {
+                        Rectangle().fill(CadenceColor.border).frame(height: 1)
+                    }
+                }
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: CadenceRadius.card, style: .continuous)
+                .fill(CadenceColor.surfaceCard)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: CadenceRadius.card, style: .continuous)
+                .strokeBorder(CadenceColor.border)
+        )
+    }
+
+    private func courseName(for code: String) -> String {
+        courses.first(where: { $0.code == code })?.name ?? code
     }
 
     private var todayClassesCard: some View {
@@ -127,5 +186,5 @@ struct TodayView: View {
 
 #Preview {
     TodayView()
-        .modelContainer(for: Course.self, inMemory: true)
+        .modelContainer(for: [Course.self, Deadline.self], inMemory: true)
 }
