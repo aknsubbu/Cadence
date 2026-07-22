@@ -26,6 +26,7 @@ nonisolated enum VaultChangeKind: Sendable, Equatable {
     case courseEdited(code: String)
     case courseDeleted(code: String)
     case deadlineChanged(courseCode: String)
+    case topicChanged(courseCode: String)
     case settingsChanged
     case fileDropped(courseCode: String?)
     /// An edit detected on disk (e.g. an Obsidian note save) rather than in-app.
@@ -91,6 +92,7 @@ nonisolated enum CommitMessageBuilder {
         case let .courseEdited(code): "Edit course: \(code)"
         case let .courseDeleted(code): "Delete course: \(code)"
         case let .deadlineChanged(code): "Update deadlines: \(code)"
+        case let .topicChanged(code): "Update review topics: \(code)"
         case .settingsChanged: "Update settings"
         case let .fileDropped(code): code.map { "Add files: \($0)" } ?? "Add files"
         case .externalEdit: "Update notes"

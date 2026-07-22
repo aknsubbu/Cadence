@@ -132,9 +132,11 @@ enum VaultSnapshotBuilder {
     static func snapshot(from context: ModelContext) -> VaultSnapshot {
         let courses = (try? context.fetch(FetchDescriptor<Course>())) ?? []
         let deadlines = (try? context.fetch(FetchDescriptor<Deadline>())) ?? []
+        let topics = (try? context.fetch(FetchDescriptor<Topic>())) ?? []
         return VaultSnapshot(
             courses: courses.map(courseSnapshot(_:)),
-            deadlines: deadlines.map(deadlineSnapshot(_:))
+            deadlines: deadlines.map(deadlineSnapshot(_:)),
+            topics: topics.map(topicSnapshot(_:))
         )
     }
 
@@ -165,6 +167,20 @@ enum VaultSnapshotBuilder {
             title: deadline.title,
             dueDate: deadline.dueDate,
             isComplete: deadline.isComplete
+        )
+    }
+
+    static func topicSnapshot(_ topic: Topic) -> TopicExportSnapshot {
+        TopicExportSnapshot(
+            id: topic.id,
+            courseCode: topic.courseCode,
+            title: topic.title,
+            notePath: topic.notePath,
+            dateAdded: topic.dateAdded,
+            nextReviewDate: topic.nextReviewDate,
+            interval: topic.interval,
+            easeFactor: topic.easeFactor,
+            reviewCount: topic.reviewCount
         )
     }
 }

@@ -14,9 +14,12 @@ import SwiftData
 import SwiftUI
 
 struct NotesView: View {
+    @Environment(\.modelContext) private var modelContext
     @Environment(VaultManager.self) private var vaultManager
     @Environment(NotesIndexModel.self) private var notesIndex
+    @Environment(VaultChangePublisher.self) private var changePublisher
     @Query(sort: \NoteIndex.title) private var notes: [NoteIndex]
+    @Query private var reviewTopics: [Topic]
 
     @State private var searchText: String = ""
     @State private var searchHits: [NoteSearchIndex.SearchHit] = []
@@ -147,8 +150,10 @@ struct NotesView: View {
             NoteDetailPane(
                 note: note,
                 backlinks: backlinks(for: note),
+                reviewTopicState: reviewTopicState(for: note),
                 onOpenBacklink: { selectedNotePath = $0 },
-                onOpenInObsidian: { openInObsidian(note) }
+                onOpenInObsidian: { openInObsidian(note) },
+                onAddReviewTopic: { addReviewTopic(note) }
             )
         } else {
             VStack(spacing: 8) {
@@ -210,6 +215,37 @@ struct NotesView: View {
         NSWorkspace.shared.open(url)
     }
 
+    /// The review-topic button state for a note: one Topic per note (dedupe by
+    /// `filePath`/`notePath`), and blocked when the note has no course (its SM-2 state
+    /// would have no on-disk home — see docs/on-disk-format.md).
+    private func reviewTopicState(for note: NoteIndex) -> ReviewTopicButtonState {
+        if reviewTopics.contains(where: { $0.notePath == note.filePath }) {
+            return .alreadyAdded
+        }
+        if note.courseCode.isEmpty {
+            return .blockedNoCourse
+        }
+        return .canAdd
+    }
+
+    /// Creates a `Topic` that POINTS AT this note (never copies its content). Due today
+    /// so the first review seeds the SM-2 schedule; reported so it reaches topics.json.
+    private func addReviewTopic(_ note: NoteIndex) {
+        guard reviewTopicState(for: note) == .canAdd else { return }
+        let topic = Topic(
+            courseCode: note.courseCode,
+            title: note.title.isEmpty ? displayName(for: note.filePath) : note.title,
+            notePath: note.filePath
+        )
+        modelContext.insert(topic)
+        do {
+            try modelContext.save()
+            changePublisher.record(.topicChanged(courseCode: note.courseCode))
+        } catch {
+            modelContext.delete(topic)
+        }
+    }
+
     /// Renders FTS5 snippet output (delimited by NoteSearchIndex's highlight markers)
     /// into a Text with the matched runs bolded/accented.
     private func highlightedSnippet(_ snippet: String) -> Text {
@@ -267,12 +303,24 @@ struct NotesView: View {
     }
 }
 
+/// Whether the selected note can be added to the review queue.
+enum ReviewTopicButtonState: Equatable {
+    /// Not yet a topic and the note has a course — the action is available.
+    case canAdd
+    /// A Topic already points at this note (one topic per note).
+    case alreadyAdded
+    /// The note isn't inside a course folder, so a Topic would have no on-disk home.
+    case blockedNoCourse
+}
+
 /// The right-hand detail pane for a single indexed note.
 private struct NoteDetailPane: View {
     let note: NoteIndex
     let backlinks: [NoteIndex]
+    let reviewTopicState: ReviewTopicButtonState
     let onOpenBacklink: (String) -> Void
     let onOpenInObsidian: () -> Void
+    let onAddReviewTopic: () -> Void
 
     var body: some View {
         ScrollView {
@@ -301,12 +349,40 @@ private struct NoteDetailPane: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(CadenceColor.accent)
+
+                reviewTopicButton
+            }
+            if reviewTopicState == .blockedNoCourse {
+                Text("Move this note into a course folder to add it to your review queue.")
+                    .font(.caption)
+                    .foregroundStyle(CadenceColor.textTertiary)
             }
             if !note.tags.isEmpty {
                 Text(note.tags.map { "#\($0)" }.joined(separator: "  "))
                     .font(.callout)
                     .foregroundStyle(CadenceColor.textSecondary)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var reviewTopicButton: some View {
+        switch reviewTopicState {
+        case .canAdd:
+            Button(action: onAddReviewTopic) {
+                Label("Add as Review Topic", systemImage: "brain.head.profile")
+            }
+            .buttonStyle(.bordered)
+        case .alreadyAdded:
+            Label("In Review Queue", systemImage: "checkmark.circle.fill")
+                .font(.callout)
+                .foregroundStyle(CadenceColor.textSecondary)
+        case .blockedNoCourse:
+            Button {} label: {
+                Label("Add as Review Topic", systemImage: "brain.head.profile")
+            }
+            .buttonStyle(.bordered)
+            .disabled(true)
         }
     }
 

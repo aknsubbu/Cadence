@@ -62,11 +62,24 @@ nonisolated struct DeadlineExportSnapshot: Sendable, Equatable {
     var isComplete: Bool
 }
 
+nonisolated struct TopicExportSnapshot: Sendable, Equatable {
+    var id: UUID
+    var courseCode: String
+    var title: String
+    var notePath: String
+    var dateAdded: Date
+    var nextReviewDate: Date
+    var interval: Int
+    var easeFactor: Double
+    var reviewCount: Int
+}
+
 nonisolated struct VaultSnapshot: Sendable, Equatable {
     var courses: [CourseSnapshot]
     var deadlines: [DeadlineExportSnapshot]
+    var topics: [TopicExportSnapshot] = []
 
-    static let empty = VaultSnapshot(courses: [], deadlines: [])
+    static let empty = VaultSnapshot(courses: [], deadlines: [], topics: [])
 }
 
 // MARK: - Exporter
@@ -155,6 +168,34 @@ nonisolated struct VaultExporter: Sendable {
         return try encoder.encode(dtos)
     }
 
+    // MARK: topics.json
+
+    /// Emits the `topics.json` array for one course folder's worth of review topics.
+    /// Same conventions as deadlines.json: sorted by id for stability, sorted keys,
+    /// ISO-8601 dates with explicit offset. `easeFactor` is already rounded to 2 dp by
+    /// SM2Scheduler, so the emitted float stays byte-stable across unchanged re-exports.
+    func topicsJSON(for topics: [TopicExportSnapshot]) throws -> Data {
+        let dtos = topics
+            .sorted { $0.id.uuidString < $1.id.uuidString }
+            .map {
+                TopicFileDTO(
+                    id: $0.id.uuidString,
+                    courseCode: $0.courseCode,
+                    title: $0.title,
+                    notePath: $0.notePath,
+                    dateAdded: $0.dateAdded,
+                    nextReviewDate: $0.nextReviewDate,
+                    interval: $0.interval,
+                    easeFactor: $0.easeFactor,
+                    reviewCount: $0.reviewCount
+                )
+            }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(dtos)
+    }
+
     // MARK: - Full export to disk
 
     /// Materializes the whole snapshot into the vault, creating course folders on
@@ -172,12 +213,24 @@ nonisolated struct VaultExporter: Sendable {
             try write(Data(yaml.utf8), to: folder.appendingPathComponent("course.yaml"))
         }
 
-        let byCourse = Dictionary(grouping: snapshot.deadlines, by: \.courseCode)
-        for (code, records) in byCourse where !code.isEmpty {
+        let deadlinesByCourse = Dictionary(grouping: snapshot.deadlines, by: \.courseCode)
+        for (code, records) in deadlinesByCourse where !code.isEmpty {
             let folder = vaultURL.appendingPathComponent(code, isDirectory: true)
             try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
             let data = try deadlinesJSON(for: records)
             try write(data, to: folder.appendingPathComponent("deadlines.json"))
+        }
+
+        // topics.json per course folder. Empty-code topics never reach here: the
+        // "Add as review topic" action blocks notes outside a course folder, so every
+        // persisted topic has a home — no silent drop of SM-2 state (unlike a bare
+        // deadline). Grouping/limitation otherwise mirrors deadlines exactly.
+        let topicsByCourse = Dictionary(grouping: snapshot.topics, by: \.courseCode)
+        for (code, records) in topicsByCourse where !code.isEmpty {
+            let folder = vaultURL.appendingPathComponent(code, isDirectory: true)
+            try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+            let data = try topicsJSON(for: records)
+            try write(data, to: folder.appendingPathComponent("topics.json"))
         }
     }
 
@@ -240,6 +293,26 @@ nonisolated struct VaultExporter: Sendable {
         }
     }
 
+    func decodeTopics(fromJSON data: Data) throws -> [TopicExportSnapshot] {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let dtos = try decoder.decode([TopicFileDTO].self, from: data)
+        return try dtos.map { dto in
+            guard let id = UUID(uuidString: dto.id) else { throw VaultExportError.malformedID(dto.id) }
+            return TopicExportSnapshot(
+                id: id,
+                courseCode: dto.courseCode,
+                title: dto.title,
+                notePath: dto.notePath,
+                dateAdded: dto.dateAdded,
+                nextReviewDate: dto.nextReviewDate,
+                interval: dto.interval,
+                easeFactor: dto.easeFactor,
+                reviewCount: dto.reviewCount
+            )
+        }
+    }
+
     private func minutes(fromTime time: String) throws -> Int {
         let parts = time.split(separator: ":")
         guard parts.count == 2, let hours = Int(parts[0]), let mins = Int(parts[1]),
@@ -274,5 +347,17 @@ nonisolated struct VaultExporter: Sendable {
         let title: String
         let dueDate: Date
         let isComplete: Bool
+    }
+
+    private struct TopicFileDTO: Codable {
+        let id: String
+        let courseCode: String
+        let title: String
+        let notePath: String
+        let dateAdded: Date
+        let nextReviewDate: Date
+        let interval: Int
+        let easeFactor: Double
+        let reviewCount: Int
     }
 }

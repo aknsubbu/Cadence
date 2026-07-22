@@ -3,9 +3,10 @@
 //  Cadence
 //
 //  The app's default landing screen (spec §3.2): today's classes, deadlines due
-//  today plus overdue-incomplete ones (Sprint 2, real Deadline data), and a
-//  "Reviews Due" stub that stays an empty-state placeholder until Sprint 6
-//  builds real Topic data — this view intentionally does not read that model.
+//  today plus overdue-incomplete ones (Sprint 2, real Deadline data), and the
+//  reviews due today (Sprint 6, real Topic data via ReviewQueueLogic). The reviews
+//  card is informational and does not navigate — RootView selection is local @State,
+//  matching the deadlines card's precedent.
 //
 
 import SwiftData
@@ -14,6 +15,7 @@ import SwiftUI
 struct TodayView: View {
     @Query(sort: \Course.name) private var courses: [Course]
     @Query(sort: \Deadline.dueDate) private var deadlines: [Deadline]
+    @Query(sort: \Topic.nextReviewDate) private var topics: [Topic]
 
     private var todaySessions: [UpcomingSession] {
         NextClassCalculator.sessions(among: UpcomingSession.all(from: courses), onSameDayAs: .now)
@@ -21,6 +23,10 @@ struct TodayView: View {
 
     private var deadlinesDueToday: [DeadlineSnapshot] {
         DeadlineListLogic.dueTodayOrOverdue(deadlines.map(DeadlineSnapshot.init), now: .now)
+    }
+
+    private var reviewsDueToday: [ReviewTopicSnapshot] {
+        ReviewQueueLogic.dueTopics(topics.map(ReviewTopicSnapshot.init), now: .now)
     }
 
     var body: some View {
@@ -34,11 +40,7 @@ struct TodayView: View {
 
                     VStack(spacing: 16) {
                         deadlinesDueCard
-                        placeholderCard(
-                            icon: "brain.head.profile",
-                            title: "Reviews Due",
-                            message: "The spaced-repetition review queue is coming in a future update."
-                        )
+                        reviewsDueCard
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -87,6 +89,63 @@ struct TodayView: View {
                     .padding(.vertical, 12)
 
                     if deadline.id != deadlinesDueToday.last?.id {
+                        Rectangle().fill(CadenceColor.border).frame(height: 1)
+                    }
+                }
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: CadenceRadius.card, style: .continuous)
+                .fill(CadenceColor.surfaceCard)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: CadenceRadius.card, style: .continuous)
+                .strokeBorder(CadenceColor.border)
+        )
+    }
+
+    private var reviewsDueCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "brain.head.profile")
+                    .foregroundStyle(CadenceColor.textTertiary)
+                Text("Reviews Due")
+                    .font(.system(.subheadline, design: .default, weight: .bold))
+                    .foregroundStyle(CadenceColor.textSecondary)
+                Spacer()
+                if !reviewsDueToday.isEmpty {
+                    Text("\(reviewsDueToday.count)")
+                        .font(.system(.caption, weight: .semibold))
+                        .foregroundStyle(CadenceColor.accent)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+
+            Rectangle().fill(CadenceColor.border).frame(height: 1)
+
+            if reviewsDueToday.isEmpty {
+                Text("Nothing to review today.")
+                    .font(.subheadline)
+                    .foregroundStyle(CadenceColor.textTertiary)
+                    .padding(18)
+            } else {
+                ForEach(reviewsDueToday) { topic in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(topic.title.isEmpty ? topic.notePath : topic.title)
+                                .font(.system(.subheadline, design: .default, weight: .semibold))
+                                .foregroundStyle(CadenceColor.textPrimary)
+                            Text(courseName(for: topic.courseCode))
+                                .font(.caption)
+                                .foregroundStyle(CadenceColor.textSecondary)
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+
+                    if topic.id != reviewsDueToday.last?.id {
                         Rectangle().fill(CadenceColor.border).frame(height: 1)
                     }
                 }
@@ -157,34 +216,9 @@ struct TodayView: View {
                 .strokeBorder(CadenceColor.border)
         )
     }
-
-    private func placeholderCard(icon: String, title: String, message: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .foregroundStyle(CadenceColor.textTertiary)
-                Text(title)
-                    .font(.system(.subheadline, design: .default, weight: .bold))
-                    .foregroundStyle(CadenceColor.textSecondary)
-            }
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(CadenceColor.textTertiary)
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: CadenceRadius.card, style: .continuous)
-                .fill(CadenceColor.surfaceCard)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: CadenceRadius.card, style: .continuous)
-                .strokeBorder(CadenceColor.border)
-        )
-    }
 }
 
 #Preview {
     TodayView()
-        .modelContainer(for: [Course.self, Deadline.self], inMemory: true)
+        .modelContainer(for: [Course.self, Deadline.self, Topic.self], inMemory: true)
 }

@@ -197,4 +197,90 @@ struct VaultExporterTests {
         let path = vault.appendingPathComponent("Ghost/deadlines.json")
         #expect(FileManager.default.fileExists(atPath: path.path))
     }
+
+    // MARK: - topics.json
+
+    private func sampleTopic(
+        id: UUID = UUID(uuidString: "5A1B0000-0000-4000-8000-000000000001") ?? UUID(),
+        courseCode: String = "FundAlgo",
+        title: String = "Amortized analysis",
+        notePath: String = "FundAlgo/Notes/Amortized.md"
+    ) throws -> TopicExportSnapshot {
+        try TopicExportSnapshot(
+            id: id,
+            courseCode: courseCode,
+            title: title,
+            notePath: notePath,
+            dateAdded: fixedDate("2026-07-22T14:00:00Z"),
+            nextReviewDate: fixedDate("2026-07-29T00:00:00Z"),
+            interval: 6,
+            easeFactor: 2.36,
+            reviewCount: 2
+        )
+    }
+
+    @Test func topicsJSONUsesISO8601AndKeepsNotePathAndCourseCode() throws {
+        let data = try exporter.topicsJSON(for: [sampleTopic()])
+        let text = String(decoding: data, as: UTF8.self)
+        #expect(text.contains("2026-07-29T00:00:00Z"))
+        #expect(text.contains("\"courseCode\" : \"FundAlgo\""))
+        // notePath is preserved (JSON `/` escaping is platform-dependent, so verify
+        // via decode below rather than pinning the escaped form).
+        #expect(text.contains("Amortized.md"))
+        let decoded = try exporter.decodeTopics(fromJSON: data)
+        #expect(decoded.first?.notePath == "FundAlgo/Notes/Amortized.md")
+        // Sorted keys: courseCode precedes notePath precedes title alphabetically.
+        let courseIdx = try #require(text.range(of: "\"courseCode\""))
+        let notePathIdx = try #require(text.range(of: "\"notePath\""))
+        #expect(courseIdx.lowerBound < notePathIdx.lowerBound)
+    }
+
+    @Test func topicsJSONEmitsRoundedEaseFactorNotBinaryNoise() throws {
+        let data = try exporter.topicsJSON(for: [sampleTopic()])
+        let text = String(decoding: data, as: UTF8.self)
+        #expect(text.contains("\"easeFactor\" : 2.36"))
+        #expect(!text.contains("2.360000"))
+    }
+
+    @Test func topicsJSONRoundTrips() throws {
+        let topic = try sampleTopic()
+        let data = try exporter.topicsJSON(for: [topic])
+        let decoded = try exporter.decodeTopics(fromJSON: data)
+        #expect(decoded == [topic])
+    }
+
+    @Test func topicsJSONIsOrderStableRegardlessOfInputOrder() throws {
+        let a = try sampleTopic(id: UUID(uuidString: "00000000-0000-4000-8000-00000000000A") ?? UUID(), title: "A", notePath: "FundAlgo/Notes/A.md")
+        let b = try sampleTopic(id: UUID(uuidString: "00000000-0000-4000-8000-00000000000B") ?? UUID(), title: "B", notePath: "FundAlgo/Notes/B.md")
+        let forward = try exporter.topicsJSON(for: [a, b])
+        let reversed = try exporter.topicsJSON(for: [b, a])
+        #expect(forward == reversed)
+    }
+
+    @Test func exportWritesTopicsIntoCourseFolder() throws {
+        let vault = try makeTempVault()
+        defer { try? FileManager.default.removeItem(at: vault) }
+
+        try exporter.export(
+            VaultSnapshot(courses: [sampleCourse()], deadlines: [], topics: [sampleTopic()]),
+            to: vault
+        )
+
+        let topicsPath = vault.appendingPathComponent("FundAlgo/topics.json")
+        #expect(FileManager.default.fileExists(atPath: topicsPath.path))
+        let decoded = try exporter.decodeTopics(fromJSON: Data(contentsOf: topicsPath))
+        #expect(decoded.allSatisfy { $0.courseCode == "FundAlgo" })
+    }
+
+    @Test func topicsExportIsByteStableAcrossRepeatedRuns() throws {
+        let vault = try makeTempVault()
+        defer { try? FileManager.default.removeItem(at: vault) }
+
+        let snapshot = try VaultSnapshot(courses: [sampleCourse()], deadlines: [], topics: [sampleTopic()])
+        try exporter.export(snapshot, to: vault)
+        let first = try Data(contentsOf: vault.appendingPathComponent("FundAlgo/topics.json"))
+        try exporter.export(snapshot, to: vault)
+        let second = try Data(contentsOf: vault.appendingPathComponent("FundAlgo/topics.json"))
+        #expect(first == second)
+    }
 }

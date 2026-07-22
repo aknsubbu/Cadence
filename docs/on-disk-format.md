@@ -3,9 +3,10 @@
 Status: **schema defined (Sprint 0); writer implemented (Sprint 5); reader/import
 still deferred.** `Course` → `course.yaml` and `Deadline` → `deadlines.json` are now
 written on every debounced commit pass (see `Cadence/Services/VaultExporter.swift`).
+`Topic` → `topics.json` joins them in Sprint 6 (per-course sidecar, same commit pass).
 The reverse direction — importing/reconciling these files back into the SwiftData
 store, including the on-read `courseCode`-matches-folder validation described below —
-is still future work. `Topic` serialization remains unspecified (Sprint 6).
+is still future work for all three.
 
 This document defines how Cadence's *user-authored* models serialize to plain files
 in the vault, so that "plain files are the source of truth" (CLAUDE.md) holds. The
@@ -126,9 +127,76 @@ mismatches are an index error to surface, with the folder name winning.
 
 ---
 
-## `Topic` serialization
+## `topics.json` (one per course folder)
 
-Deferred and format **not yet chosen.** `Topic` points at a note file
-(`notePath`, vault-relative) and carries SM-2 state. Options to decide when Sprint 6
-lands: embed review state in the note's YAML frontmatter (keeps it next to the
-content it reviews) vs. a sidecar JSON. Left open here on purpose.
+Chosen in Sprint 6. **Decided: per-course sidecar JSON** — one `topics.json` inside
+each course folder, exactly mirroring `deadlines.json`. The frontmatter option floated
+earlier is **rejected on a hard rule:** the app must never write into a note's markdown.
+Obsidian owns those files; app-written frontmatter would clobber user edits and trigger a
+watcher → commit feedback loop. JSON adds no dependency (Foundation).
+
+A `Topic` points at a note (`notePath`, vault-relative) and carries SM-2 state. The
+record shape is:
+
+```json
+[
+  {
+    "courseCode": "FundAlgo",
+    "dateAdded": "2026-07-22T14:00:00Z",
+    "easeFactor": 2.5,
+    "id": "9F2A...",
+    "interval": 6,
+    "nextReviewDate": "2026-07-29T00:00:00Z",
+    "notePath": "FundAlgo/Notes/Amortized.md",
+    "reviewCount": 2,
+    "title": "Amortized analysis"
+  }
+]
+```
+
+Field mapping to the model:
+
+| JSON key         | Model property        | Notes                                             |
+| ---------------- | --------------------- | ------------------------------------------------- |
+| `id`             | `Topic.id`            | UUID string; stable identity for re-import         |
+| `courseCode`     | `Topic.courseCode`    | == containing folder name (see below)              |
+| `title`          | `Topic.title`         |                                                    |
+| `notePath`       | `Topic.notePath`      | vault-relative POSIX path to the backing note      |
+| `dateAdded`      | `Topic.dateAdded`     | ISO-8601 with explicit offset                      |
+| `nextReviewDate` | `Topic.nextReviewDate`| ISO-8601; the scheduler stores a start-of-day time |
+| `interval`       | `Topic.interval`      | SM-2 interval in days                              |
+| `easeFactor`     | `Topic.easeFactor`    | SM-2 ease; rounded to 2 dp by the scheduler        |
+| `reviewCount`    | `Topic.reviewCount`   | SM-2 **repetition counter** — see below            |
+
+**`reviewCount` is the SM-2 repetition counter, not a lifetime total.** It counts
+*consecutive successful* reviews (Hard/Good/Easy) and RESETS to 0 on a lapse
+("Again"). SM-2's interval progression depends on this (0 → 1 day, 1 → 6 days, ≥2 →
+`round(prior interval × ease)`). Sprint 8 analytics ("reviews completed") must NOT read
+this field as a review total.
+
+**Byte-stability** (same rules as `deadlines.json`): `[.prettyPrinted, .sortedKeys]`,
+the array stable-sorted by `id`, ISO-8601 dates with explicit offset, and a
+skip-write-if-identical guard. `easeFactor` is the only float on disk; the scheduler
+rounds it to 2 decimals on every update so the same state always serializes to the same
+bytes (no commit loop, exact-matchable in tests).
+
+**`courseCode` is kept in each record** even though it duplicates the folder name — the
+file stays self-describing if copied out of the vault. On read it MUST match the
+containing folder; the folder name wins on mismatch (same rule as `deadlines.json`).
+
+**Empty `courseCode` never reaches disk.** A topic's on-disk home is derived from its
+`courseCode`; the exporter groups by it and skips empty codes (as with deadlines). To
+avoid silently dropping a topic's SM-2 state, the "Add as review topic" action is
+*blocked* for a note that isn't inside a course folder (empty `courseCode`), so every
+persisted topic has a home. This is the one behavioral difference from deadlines and is
+deliberate.
+
+**Stale-file limitation** (same as `course.yaml`/`deadlines.json`): deleting a course
+removes its `Topic` rows from the store but never deletes the folder, so that course's
+`topics.json` is left stale until a future re-index. Accepted.
+
+**Reader still deferred.** As with `course.yaml`/`deadlines.json`, only the *writer*
+lands here. Loading `topics.json` back into the store — folder-match validation and, in
+particular, re-linking a topic to a renamed/moved note (a rename has no on-disk
+identity) — is future work. A minimal `decodeTopics(fromJSON:)` exists in
+`VaultExporter` for round-trip testing and to seed that future reader.

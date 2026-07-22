@@ -26,6 +26,7 @@ struct CommitMessageBuilderTests {
         #expect(CommitMessageBuilder.message(for: [.courseAdded(code: "ML")], date: date) == "Add course: ML — Jul 22")
         #expect(CommitMessageBuilder.message(for: [.courseDeleted(code: "ML")], date: date) == "Delete course: ML — Jul 22")
         #expect(CommitMessageBuilder.message(for: [.deadlineChanged(courseCode: "ML")], date: date) == "Update deadlines: ML — Jul 22")
+        #expect(CommitMessageBuilder.message(for: [.topicChanged(courseCode: "ML")], date: date) == "Update review topics: ML — Jul 22")
         #expect(CommitMessageBuilder.message(for: [.settingsChanged], date: date) == "Update settings — Jul 22")
         #expect(CommitMessageBuilder.message(for: [.externalEdit], date: date) == "Update notes — Jul 22")
         #expect(CommitMessageBuilder.message(for: [.fileDropped(courseCode: "ML")], date: date) == "Add files: ML — Jul 22")
