@@ -1,0 +1,837 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="_ds/modernist-3be22463-611c-4d0c-bc40-8bc5feb959fb/styles.css">
+  <script src="_ds/modernist-3be22463-611c-4d0c-bc40-8bc5feb959fb/_ds_bundle.js"></script>
+  <style>
+    body{margin:0;background:#0a0a0b}
+    a{color:#ec3013}
+    a:hover{color:#ff9783}
+    ::-webkit-scrollbar{width:9px;height:9px}
+    ::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.14);border-radius:0}
+    ::-webkit-scrollbar-track{background:transparent}
+  </style>
+</helmet>
+
+<div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:32px 16px 48px;font-family:var(--font-body);box-sizing:border-box">
+
+  <div style="width:1440px;max-width:96vw;position:relative">
+    <div style="height:26px;background:#0c0c0d;border:1px solid rgba(255,255,255,0.08);display:flex;align-items:center;justify-content:space-between;padding:0 14px;font-size:12px;color:rgba(243,242,242,0.55)">
+      <div style="display:flex;align-items:center;gap:16px">
+        <span style="font-weight:800;color:#f3f2f2;font-family:var(--font-heading);font-size:12px">Cadence</span>
+        <span>File</span><span>Edit</span><span>View</span><span>Window</span><span>Help</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:14px">
+        <span style="opacity:0.6">Wed Oct 1</span><span style="opacity:0.6">2:30 PM</span>
+        <div onClick="{{ toggleMenuPopover }}" style="display:flex;align-items:center;gap:5px;cursor:pointer;padding:2px 6px;background:{{ menuBtnBg }}" style-hover="background:rgba(255,255,255,0.08)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 7.5V12l3 2"></path></svg>
+          <span style="font-variant-numeric:tabular-nums">2h 25m</span>
+        </div>
+      </div>
+    </div>
+
+    <sc-if value="{{ menuPopoverOpen }}" hint-placeholder-val="{{ false }}">
+      <div style="position:absolute;top:28px;right:14px;width:296px;background:#232228;border:1px solid rgba(255,255,255,0.12);box-shadow:0 20px 48px rgba(0,0,0,0.55);z-index:20;font-size:13px;color:#f3f2f2">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid rgba(255,255,255,0.08)">
+          <span style="font-family:var(--font-heading);font-weight:800;font-size:13px">Cadence</span>
+          <div onClick="{{ toggleMenuPopover }}" style="cursor:pointer;color:rgba(243,242,242,0.5);display:flex" style-hover="color:#f3f2f2">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+          </div>
+        </div>
+        <div style="padding:14px">
+          <div style="font-size:10.5px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:rgba(243,242,242,0.4);margin-bottom:6px">Next class</div>
+          <div style="font-weight:600;font-size:14px;margin-bottom:2px">{{ nextClassCourse }}</div>
+          <div style="font-size:12px;color:rgba(243,242,242,0.62)">{{ nextClassTime }} · {{ nextClassRoom }}</div>
+          <div style="display:inline-block;margin-top:8px;font-size:11.5px;font-weight:700;padding:3px 8px;background:rgba(236,48,19,0.15);color:#ff9783;font-variant-numeric:tabular-nums">in {{ nextClassCountdown }}</div>
+        </div>
+        <div style="height:1px;background:rgba(255,255,255,0.08)"></div>
+        <div onClick="{{ goToTodayFromPopover }}" style="display:flex;align-items:center;gap:9px;padding:12px 14px;cursor:pointer" style-hover="background:rgba(255,255,255,0.05)">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v18"></path><path d="M6 4.5h11l-2.5 3.5L17 11.5H6"></path></svg>
+          <span>4 items due today</span>
+          <span style="margin-left:auto;color:rgba(243,242,242,0.4)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"></path></svg></span>
+        </div>
+        <div style="padding:9px 14px;border-top:1px solid rgba(255,255,255,0.08);font-size:11px;color:rgba(243,242,242,0.35);display:flex;align-items:center;gap:6px">
+          <span style="width:5px;height:5px;background:rgba(243,242,242,0.35);border-radius:50%"></span>Synced 2m ago
+        </div>
+      </div>
+    </sc-if>
+
+    <div style="width:100%;height:860px;background:#17161a;border:1px solid rgba(255,255,255,0.08);box-shadow:0 30px 70px rgba(0,0,0,0.5);display:flex;flex-direction:column;overflow:hidden;margin-top:10px">
+
+      <div style="height:38px;flex:none;display:flex;align-items:center;padding:0 12px;background:#1b1a1e;border-bottom:1px solid rgba(255,255,255,0.08);position:relative">
+        <div style="display:flex;gap:8px">
+          <span style="width:12px;height:12px;border-radius:50%;background:#ff5f57"></span>
+          <span style="width:12px;height:12px;border-radius:50%;background:#febc2e"></span>
+          <span style="width:12px;height:12px;border-radius:50%;background:#28c840"></span>
+        </div>
+        <div style="position:absolute;left:0;right:0;text-align:center;font-size:12px;font-weight:600;color:rgba(243,242,242,0.5);pointer-events:none">Cadence</div>
+      </div>
+
+      <div style="flex:1;display:flex;min-height:0">
+
+        <div style="width:{{ sidebarWidthPx }}px;flex:none;background:#1b1a1e;border-right:1px solid rgba(255,255,255,0.08);display:flex;flex-direction:column;padding:10px 8px;box-sizing:border-box;transition:width .15s ease">
+
+          <div style="font-size:10.5px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:rgba(243,242,242,0.35);padding:6px 8px 4px;display:{{ labelDisplay }}">Overview</div>
+
+          <div onClick="{{ setToday }}" style="display:flex;align-items:center;gap:10px;height:30px;padding:0 8px;cursor:pointer;background:{{ todayBg }};color:{{ todayColor }};justify-content:{{ rowJustify }}" style-hover="background:rgba(255,255,255,0.045)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5 12 4l8 7.5"></path><path d="M6 10v9h12v-9"></path><path d="M10 19v-5h4v5"></path></svg>
+            <span style="display:{{ labelDisplay }};font-size:13px;white-space:nowrap">Today</span>
+          </div>
+          <div onClick="{{ setSchedule }}" style="display:flex;align-items:center;gap:10px;height:30px;padding:0 8px;cursor:pointer;background:{{ scheduleBg }};color:{{ scheduleColor }};justify-content:{{ rowJustify }}" style-hover="background:rgba(255,255,255,0.045)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16v14H4z"></path><path d="M4 10h16"></path><path d="M8 3v4"></path><path d="M16 3v4"></path></svg>
+            <span style="display:{{ labelDisplay }};font-size:13px;white-space:nowrap">Schedule</span>
+          </div>
+          <div onClick="{{ setDeadlines }}" style="display:flex;align-items:center;gap:10px;height:30px;padding:0 8px;cursor:pointer;background:{{ deadlinesBg }};color:{{ deadlinesColor }};justify-content:{{ rowJustify }}" style-hover="background:rgba(255,255,255,0.045)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v18"></path><path d="M6 4.5h11l-2.5 3.5L17 11.5H6"></path></svg>
+            <span style="display:{{ labelDisplay }};font-size:13px;white-space:nowrap">Deadlines</span>
+          </div>
+
+          <div style="font-size:10.5px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:rgba(243,242,242,0.35);padding:14px 8px 4px;display:{{ labelDisplay }}">Courses</div>
+          <sc-for list="{{ courses }}" as="course" hint-placeholder-count="3">
+            <div onClick="{{ course.select }}" style="display:flex;align-items:center;gap:10px;height:30px;padding:0 8px;cursor:pointer;background:{{ course.rowBg }};color:{{ course.rowColor }};justify-content:{{ rowJustify }}" style-hover="background:rgba(255,255,255,0.045)">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M4 6h6l2 2h8v11H4z"></path></svg>
+              <span style="display:{{ labelDisplay }};font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ course.name }}</span>
+            </div>
+          </sc-for>
+
+          <div style="font-size:10.5px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:rgba(243,242,242,0.35);padding:14px 8px 4px;display:{{ labelDisplay }}">Library</div>
+          <div onClick="{{ setNotes }}" style="display:flex;align-items:center;gap:10px;height:30px;padding:0 8px;cursor:pointer;background:{{ notesBg }};color:{{ notesColor }};justify-content:{{ rowJustify }}" style-hover="background:rgba(255,255,255,0.045)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="M20 20l-4.8-4.8"></path></svg>
+            <span style="display:{{ labelDisplay }};font-size:13px;white-space:nowrap">Notes</span>
+          </div>
+          <div onClick="{{ setReview }}" style="display:flex;align-items:center;gap:10px;height:30px;padding:0 8px;cursor:pointer;background:{{ reviewBg }};color:{{ reviewColor }};justify-content:{{ rowJustify }}" style-hover="background:rgba(255,255,255,0.045)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8l9 5 9-5-9-5z"></path><path d="M3 13l9 5 9-5"></path></svg>
+            <span style="display:{{ labelDisplay }};font-size:13px;white-space:nowrap">Review Queue</span>
+          </div>
+
+          <div style="flex:1"></div>
+
+          <div style="height:1px;background:rgba(255,255,255,0.08);margin:6px 8px"></div>
+          <div onClick="{{ setSettings }}" style="display:flex;align-items:center;gap:10px;height:30px;padding:0 8px;cursor:pointer;background:{{ settingsBg }};color:{{ settingsColor }};justify-content:{{ rowJustify }}" style-hover="background:rgba(255,255,255,0.045)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"></circle><path d="M12 3v2.4M12 18.6V21M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M3 12h2.4M18.6 12H21M4.9 19.1l1.7-1.7M17.4 6.6l1.7-1.7"></path></svg>
+            <span style="display:{{ labelDisplay }};font-size:13px;white-space:nowrap">Settings</span>
+          </div>
+          <div onClick="{{ setDesignSystem }}" style="display:flex;align-items:center;gap:10px;height:30px;padding:0 8px;cursor:pointer;background:{{ designsystemBg }};color:{{ designsystemColor }};justify-content:{{ rowJustify }}" style-hover="background:rgba(255,255,255,0.045)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="18"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect></svg>
+            <span style="display:{{ labelDisplay }};font-size:12.5px;white-space:nowrap;font-style:italic">Design Reference</span>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:6px;padding:10px 8px 2px;justify-content:{{ rowJustify }}">
+            <span style="width:5px;height:5px;flex:none;background:rgba(243,242,242,0.35);border-radius:50%"></span>
+            <span style="display:{{ labelDisplay }};font-size:10.5px;color:rgba(243,242,242,0.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">~/GradSchool Vault</span>
+          </div>
+        </div>
+
+        <div style="flex:1;display:flex;flex-direction:column;min-width:0;background:#17161a">
+
+          <div style="height:52px;flex:none;display:flex;align-items:center;padding:0 20px;border-bottom:1px solid rgba(255,255,255,0.08);gap:12px">
+            <div onClick="{{ toggleSidebar }}" style="cursor:pointer;color:rgba(243,242,242,0.55);display:flex" style-hover="color:#f3f2f2">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16"></rect><path d="M9 4v16"></path></svg>
+            </div>
+            <div style="font-family:var(--font-heading);font-weight:800;font-size:19px;color:#f3f2f2">{{ screenTitle }}</div>
+            <div style="flex:1"></div>
+
+            <sc-if value="{{ isSchedule }}" hint-placeholder-val="{{ false }}">
+              <div style="display:flex;align-items:center;gap:2px;background:#131217;border:1px solid rgba(255,255,255,0.08);padding:2px">
+                <div onClick="{{ setSchedulePopulated }}" style="font-size:11px;padding:5px 10px;cursor:pointer;background:{{ scheduleTabPopBg }};color:{{ scheduleTabPopColor }}">Populated</div>
+                <div onClick="{{ setScheduleEmpty }}" style="font-size:11px;padding:5px 10px;cursor:pointer;background:{{ scheduleTabEmptyBg }};color:{{ scheduleTabEmptyColor }}">Empty</div>
+              </div>
+            </sc-if>
+            <sc-if value="{{ isDeadlines }}" hint-placeholder-val="{{ false }}">
+              <div style="display:flex;align-items:center;gap:2px;background:#131217;border:1px solid rgba(255,255,255,0.08);padding:2px">
+                <div onClick="{{ setDeadlinesPopulated }}" style="font-size:11px;padding:5px 10px;cursor:pointer;background:{{ dTabPopBg }};color:{{ dTabPopColor }}">Populated</div>
+                <div onClick="{{ setDeadlinesCaughtUp }}" style="font-size:11px;padding:5px 10px;cursor:pointer;background:{{ dTabCaughtBg }};color:{{ dTabCaughtColor }}">All caught up</div>
+                <div onClick="{{ setDeadlinesEmpty }}" style="font-size:11px;padding:5px 10px;cursor:pointer;background:{{ dTabEmptyBg }};color:{{ dTabEmptyColor }}">Empty</div>
+              </div>
+            </sc-if>
+            <sc-if value="{{ isResources }}" hint-placeholder-val="{{ false }}">
+              <div onClick="{{ toggleDragging }}" style="font-size:11px;padding:6px 11px;cursor:pointer;background:{{ dragBtnBg }};color:{{ dragBtnColor }};border:1px solid rgba(255,255,255,0.14)">Simulate drag-over</div>
+            </sc-if>
+            <sc-if value="{{ isNotes }}" hint-placeholder-val="{{ false }}">
+              <div style="display:flex;align-items:center;gap:2px;background:#131217;border:1px solid rgba(255,255,255,0.08);padding:2px">
+                <div onClick="{{ setNotesBrowse }}" style="font-size:11px;padding:5px 10px;cursor:pointer;background:{{ notesTabBrowseBg }};color:{{ notesTabBrowseColor }}">Browse</div>
+                <div onClick="{{ setNotesEmpty }}" style="font-size:11px;padding:5px 10px;cursor:pointer;background:{{ notesTabEmptyBg }};color:{{ notesTabEmptyColor }}">Empty</div>
+              </div>
+            </sc-if>
+            <sc-if value="{{ isReview }}" hint-placeholder-val="{{ false }}">
+              <div style="display:flex;align-items:center;gap:2px;background:#131217;border:1px solid rgba(255,255,255,0.08);padding:2px">
+                <div onClick="{{ setReviewQueue }}" style="font-size:11px;padding:5px 10px;cursor:pointer;background:{{ rTabQueueBg }};color:{{ rTabQueueColor }}">Queue</div>
+                <div onClick="{{ setReviewRevealed }}" style="font-size:11px;padding:5px 10px;cursor:pointer;background:{{ rTabRevealedBg }};color:{{ rTabRevealedColor }}">Revealed</div>
+                <div onClick="{{ setReviewNothingDue }}" style="font-size:11px;padding:5px 10px;cursor:pointer;background:{{ rTabNothingBg }};color:{{ rTabNothingColor }}">Nothing due</div>
+              </div>
+            </sc-if>
+          </div>
+
+          <div style="flex:1;overflow-y:auto;min-height:0">
+
+            <sc-if value="{{ isToday }}" hint-placeholder-val="{{ true }}">
+              <div style="padding:24px 28px;display:flex;flex-direction:column;gap:20px">
+                <div style="background:#1e1d22;border:1px solid rgba(255,255,255,0.08);padding:16px 20px;display:flex;align-items:center;gap:20px">
+                  <div>
+                    <div style="font-size:10.5px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:rgba(243,242,242,0.4);margin-bottom:4px">Next class</div>
+                    <div style="font-size:20px;font-weight:800;font-family:var(--font-heading);font-variant-numeric:tabular-nums">{{ nextClassCountdown }}</div>
+                  </div>
+                  <div style="width:1px;align-self:stretch;background:rgba(255,255,255,0.1)"></div>
+                  <div>
+                    <div style="font-size:14px;font-weight:600">{{ nextClassCourse }}</div>
+                    <div style="font-size:12px;color:rgba(243,242,242,0.6);margin-top:2px">{{ nextClassTime }} · {{ nextClassRoom }}</div>
+                  </div>
+                </div>
+
+                <div style="display:flex;gap:20px;align-items:flex-start">
+                  <div style="flex:1.15;min-width:0;background:#1e1d22;border:1px solid rgba(255,255,255,0.08)">
+                    <div style="padding:14px 18px;border-bottom:1px solid rgba(255,255,255,0.08);font-size:13px;font-weight:700;color:rgba(243,242,242,0.7)">Today's classes — Wed, Oct 1</div>
+                    <sc-for list="{{ todayClasses }}" as="cls" hint-placeholder-count="2">
+                      <div style="display:flex;align-items:center;gap:12px;padding:13px 18px;border-bottom:1px solid rgba(255,255,255,0.06);opacity:{{ cls.opacity }}">
+                        <span style="width:7px;height:7px;border-radius:50%;flex:none;background:{{ cls.dotColor }}"></span>
+                        <div style="flex:1;min-width:0">
+                          <div style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ cls.course }}</div>
+                          <div style="font-size:11.5px;color:rgba(243,242,242,0.55);margin-top:2px">{{ cls.instructor }} · {{ cls.room }}</div>
+                        </div>
+                        <div style="font-size:12px;color:rgba(243,242,242,0.6);white-space:nowrap;font-variant-numeric:tabular-nums">{{ cls.start }}–{{ cls.end }}</div>
+                      </div>
+                    </sc-for>
+                  </div>
+
+                  <div style="flex:1;min-width:0;background:#1e1d22;border:1px solid rgba(255,255,255,0.08)">
+                    <div style="padding:14px 18px;border-bottom:1px solid rgba(255,255,255,0.08);font-size:13px;font-weight:700;color:rgba(243,242,242,0.7)">Due today</div>
+                    <sc-for list="{{ pendingToday }}" as="item" hint-placeholder-count="4">
+                      <div style="display:flex;align-items:center;gap:11px;padding:12px 18px;border-bottom:1px solid rgba(255,255,255,0.06)">
+                        <sc-if value="{{ item.isDeadline }}" hint-placeholder-val="{{ false }}">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="flex:none;color:#ff9783"><path d="M6 3v18"></path><path d="M6 4.5h11l-2.5 3.5L17 11.5H6"></path></svg>
+                        </sc-if>
+                        <sc-if value="{{ item.isReview }}" hint-placeholder-val="{{ false }}">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="flex:none;color:rgba(243,242,242,0.5)"><path d="M12 3 3 8l9 5 9-5-9-5z"></path><path d="M3 13l9 5 9-5"></path></svg>
+                        </sc-if>
+                        <div style="flex:1;min-width:0">
+                          <div style="font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ item.label }}</div>
+                          <div style="font-size:11px;color:rgba(243,242,242,0.5);margin-top:1px">{{ item.course }}</div>
+                        </div>
+                        <div style="font-size:11px;color:rgba(243,242,242,0.45);white-space:nowrap">{{ item.meta }}</div>
+                      </div>
+                    </sc-for>
+                  </div>
+                </div>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{ isSchedule }}" hint-placeholder-val="{{ false }}">
+              <sc-if value="{{ schedulePopulated }}" hint-placeholder-val="{{ true }}">
+                <div style="padding:22px 28px">
+                  <div style="display:grid;grid-template-columns:52px repeat(5,1fr);position:relative">
+                    <div></div>
+                    <sc-for list="{{ weekDays }}" as="day" hint-placeholder-count="5">
+                      <div style="padding:0 0 10px;text-align:center;background:{{ day.headerBg }}">
+                        <div style="font-size:12.5px;font-weight:700;color:{{ day.headerColor }}">{{ day.name }}</div>
+                        <div style="font-size:10.5px;color:rgba(243,242,242,0.4);margin-top:1px">{{ day.date }}</div>
+                      </div>
+                    </sc-for>
+
+                    <div style="position:relative;height:600px">
+                      <sc-for list="{{ hourMarks }}" as="hm" hint-placeholder-count="10">
+                        <div style="position:absolute;left:0;right:0;top:{{ hm.top }}px;font-size:10px;color:rgba(243,242,242,0.32);transform:translateY(-50%);text-align:right;padding-right:8px">{{ hm.label }}</div>
+                      </sc-for>
+                    </div>
+                    <sc-for list="{{ weekDays }}" as="day" hint-placeholder-count="5">
+                      <div style="position:relative;height:600px;background:{{ day.colBg }};border-left:1px solid rgba(255,255,255,0.06)">
+                        <sc-for list="{{ hourMarks }}" as="hm" hint-placeholder-count="10">
+                          <div style="position:absolute;left:0;right:0;top:{{ hm.top }}px;height:1px;background:rgba(255,255,255,0.05)"></div>
+                        </sc-for>
+                        <sc-for list="{{ day.sessions }}" as="sess" hint-placeholder-count="1">
+                          <div style="position:absolute;left:4px;right:4px;top:{{ sess.top }}px;height:{{ sess.height }}px;background:#232228;border:1px solid rgba(255,255,255,0.12);border-left:2px solid rgba(243,242,242,0.5);padding:6px 8px;overflow:hidden;box-sizing:border-box">
+                            <div style="font-size:11.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ sess.course }}</div>
+                            <div style="font-size:10px;color:rgba(243,242,242,0.55);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ sess.start }}–{{ sess.end }} · {{ sess.room }}</div>
+                          </div>
+                        </sc-for>
+                      </div>
+                    </sc-for>
+                  </div>
+                </div>
+              </sc-if>
+              <sc-if value="{{ scheduleEmpty }}" hint-placeholder-val="{{ false }}">
+                <div style="height:100%;display:flex;align-items:center;justify-content:center;padding:40px">
+                  <div style="text-align:center;max-width:380px">
+                    <div style="width:52px;height:52px;border:1.5px dashed rgba(243,242,242,0.3);display:flex;align-items:center;justify-content:center;margin:0 auto 18px">
+                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="rgba(243,242,242,0.5)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16v14H4z"></path><path d="M4 10h16"></path><path d="M8 3v4"></path><path d="M16 3v4"></path></svg>
+                    </div>
+                    <div style="font-size:16px;font-weight:700;font-family:var(--font-heading);margin-bottom:6px">No classes yet</div>
+                    <div style="font-size:13px;color:rgba(243,242,242,0.55);margin-bottom:20px">Drag in a calendar (.ics) file to import your term, or add a class by hand.</div>
+                    <div style="display:flex;gap:10px;justify-content:center">
+                      <div style="font-size:13px;font-weight:600;padding:9px 16px;background:#ec3013;color:#f3f2f2;cursor:pointer" style-hover="background:#ff9783">Import .ics File</div>
+                      <div style="font-size:13px;font-weight:600;padding:9px 16px;border:1px solid rgba(255,255,255,0.16);cursor:pointer" style-hover="background:rgba(255,255,255,0.05)">Add Class Manually</div>
+                    </div>
+                  </div>
+                </div>
+              </sc-if>
+            </sc-if>
+
+            <sc-if value="{{ isDeadlines }}" hint-placeholder-val="{{ false }}">
+              <div style="padding:22px 28px;max-width:760px">
+                <sc-if value="{{ deadlinesEmpty }}" hint-placeholder-val="{{ false }}">
+                  <div style="padding:60px 0;text-align:center;color:rgba(243,242,242,0.45)">
+                    <div style="font-size:14px">No deadlines found in your notes yet.</div>
+                    <div style="font-size:12px;margin-top:6px">Add a due date to any note's frontmatter and it will show up here.</div>
+                  </div>
+                </sc-if>
+                <sc-if value="{{ deadlinesCaughtUp }}" hint-placeholder-val="{{ false }}">
+                  <div style="padding:50px 0;text-align:center">
+                    <div style="font-size:17px;font-weight:700;font-family:var(--font-heading);margin-bottom:6px">All caught up</div>
+                    <div style="font-size:13px;color:rgba(243,242,242,0.5)">Nothing outstanding across your courses right now.</div>
+                  </div>
+                </sc-if>
+                <sc-if value="{{ deadlinesPopulated }}" hint-placeholder-val="{{ true }}">
+                  <sc-for list="{{ openDeadlines }}" as="d" hint-placeholder-count="3">
+                    <div style="display:flex;align-items:center;gap:14px;padding:14px 4px;border-bottom:1px solid rgba(255,255,255,0.07)">
+                      <span style="width:8px;height:8px;border-radius:50%;flex:none;background:{{ d.dotColor }}"></span>
+                      <div style="flex:1;min-width:0">
+                        <div style="font-size:14px;font-weight:600">{{ d.title }}</div>
+                        <div style="font-size:12px;color:rgba(243,242,242,0.55);margin-top:2px">{{ d.course }}</div>
+                      </div>
+                      <div style="font-size:12.5px;font-weight:600;color:{{ d.labelColor }};white-space:nowrap">{{ d.dueLabel }}</div>
+                    </div>
+                  </sc-for>
+                </sc-if>
+                <sc-if value="{{ showCompleted }}" hint-placeholder-val="{{ true }}">
+                  <div onClick="{{ toggleCompleted }}" style="display:flex;align-items:center;gap:8px;padding:16px 4px 8px;cursor:pointer;color:rgba(243,242,242,0.45);font-size:12px">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="transform:{{ completedChevronRotate }}"><path d="M9 5l7 7-7 7"></path></svg>
+                    Completed ({{ doneCount }})
+                  </div>
+                  <sc-if value="{{ completedOpen }}" hint-placeholder-val="{{ false }}">
+                    <sc-for list="{{ doneDeadlines }}" as="d" hint-placeholder-count="2">
+                      <div style="display:flex;align-items:center;gap:14px;padding:11px 4px;opacity:0.5">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M5 12.5l4.5 4.5L19 7"></path></svg>
+                        <div style="flex:1;font-size:13px;text-decoration:line-through">{{ d.title }}</div>
+                        <div style="font-size:11.5px;color:rgba(243,242,242,0.5)">{{ d.course }}</div>
+                      </div>
+                    </sc-for>
+                  </sc-if>
+                </sc-if>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{ isResources }}" hint-placeholder-val="{{ false }}">
+              <div style="padding:22px 28px">
+                <div style="display:flex;gap:4px;margin-bottom:20px;border-bottom:1px solid rgba(255,255,255,0.08)">
+                  <sc-for list="{{ courses }}" as="course" hint-placeholder-count="3">
+                    <div onClick="{{ course.select }}" style="padding:10px 4px;margin-right:22px;font-size:13px;font-weight:600;cursor:pointer;color:{{ course.tabColor }};border-bottom:2px solid {{ course.tabBorder }}">{{ course.name }} <span style="color:rgba(243,242,242,0.4);font-weight:400">({{ course.count }})</span></div>
+                  </sc-for>
+                </div>
+
+                <sc-if value="{{ resourcesDragging }}" hint-placeholder-val="{{ false }}">
+                  <div style="border:1.5px dashed #ec3013;background:rgba(236,48,19,0.06);padding:60px 20px;text-align:center">
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#ff9783" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="margin:0 auto 12px"><path d="M12 16V4M8 8l4-4 4 4"></path><path d="M4 16v4h16v-4"></path></svg>
+                    <div style="font-size:14px;font-weight:600;color:#ff9783">Drop to add to {{ resourcesCourseName }}</div>
+                  </div>
+                </sc-if>
+                <sc-if value="{{ resourcesEmpty }}" hint-placeholder-val="{{ false }}">
+                  <div style="padding:50px 0;text-align:center;color:rgba(243,242,242,0.45)">
+                    <div style="font-size:14px">No resources added for {{ resourcesCourseName }} yet.</div>
+                    <div style="font-size:12px;margin-top:6px">Drag in files or links, or use the button below.</div>
+                    <div style="display:inline-block;margin-top:16px;font-size:13px;font-weight:600;padding:8px 15px;border:1px solid rgba(255,255,255,0.16);cursor:pointer" style-hover="background:rgba(255,255,255,0.05)">Add Resource</div>
+                  </div>
+                </sc-if>
+                <sc-if value="{{ resourcesListVisible }}" hint-placeholder-val="{{ true }}">
+                  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px">
+                    <sc-for list="{{ resourceList }}" as="r" hint-placeholder-count="4">
+                      <div style="background:#1e1d22;border:1px solid rgba(255,255,255,0.08);padding:16px;display:flex;flex-direction:column;gap:10px" style-hover="background:#232228">
+                        <sc-if value="{{ r.isPdf }}" hint-placeholder-val="{{ false }}">
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:rgba(243,242,242,0.6)"><path d="M7 3h7l4 4v14H7z"></path><path d="M14 3v4h4"></path><path d="M9.5 12h5M9.5 15.5h5"></path></svg>
+                        </sc-if>
+                        <sc-if value="{{ r.isLink }}" hint-placeholder-val="{{ false }}">
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:rgba(243,242,242,0.6)"><path d="M9 15l6-6"></path><path d="M8 13l-2 2a3.5 3.5 0 0 0 5 5l2-2"></path><path d="M16 11l2-2a3.5 3.5 0 0 0-5-5l-2 2"></path></svg>
+                        </sc-if>
+                        <div style="font-size:13px;font-weight:600;line-height:1.35">{{ r.name }}</div>
+                        <div style="font-size:10.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:rgba(243,242,242,0.35)">{{ r.path }}</div>
+                      </div>
+                    </sc-for>
+                  </div>
+                </sc-if>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{ isNotes }}" hint-placeholder-val="{{ false }}">
+              <div style="padding:22px 28px">
+                <div style="display:flex;align-items:center;gap:10px;background:#1e1d22;border:1px solid rgba(255,255,255,0.1);padding:9px 13px;margin-bottom:18px;max-width:480px">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="rgba(243,242,242,0.5)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="M20 20l-4.8-4.8"></path></svg>
+                  <span style="font-size:13px;color:rgba(243,242,242,0.4)">Search notes…</span>
+                </div>
+
+                <sc-if value="{{ notesEmpty }}" hint-placeholder-val="{{ false }}">
+                  <div style="padding:60px 0;text-align:center;color:rgba(243,242,242,0.45)">
+                    <div style="font-size:14px">No notes indexed yet.</div>
+                    <div style="font-size:12px;margin-top:6px">Point Cadence at your Obsidian vault in Settings to start indexing.</div>
+                  </div>
+                </sc-if>
+
+                <sc-if value="{{ notesBrowse }}" hint-placeholder-val="{{ true }}">
+                  <div style="display:flex;gap:20px;align-items:flex-start">
+                    <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
+                      <sc-for list="{{ notesList }}" as="n" hint-placeholder-count="4">
+                        <div onClick="{{ n.select }}" style="padding:12px 14px;cursor:pointer;background:{{ n.rowBg }};border-left:2px solid {{ n.rowBorder }}">
+                          <div style="font-size:13.5px;font-weight:600;color:{{ n.rowTextColor }}">{{ n.title }}</div>
+                          <div style="font-size:11px;color:rgba(243,242,242,0.4);margin-top:3px">{{ n.tagsStr }}</div>
+                        </div>
+                      </sc-for>
+                    </div>
+
+                    <div style="flex:1.1;min-width:0;background:#1e1d22;border:1px solid rgba(255,255,255,0.08);padding:20px">
+                      <div style="font-size:16px;font-weight:700;font-family:var(--font-heading);margin-bottom:6px">{{ currentNote.title }}</div>
+                      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">
+                        <sc-for list="{{ currentNote.tagChips }}" as="t" hint-placeholder-count="2">
+                          <span style="font-size:10.5px;padding:3px 8px;background:rgba(255,255,255,0.07);color:rgba(243,242,242,0.6)">{{ t }}</span>
+                        </sc-for>
+                      </div>
+                      <div style="font-size:13px;line-height:1.6;color:rgba(243,242,242,0.75);margin-bottom:16px">{{ currentNote.snippet }}</div>
+
+                      <div style="font-size:10.5px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:rgba(243,242,242,0.35);margin-bottom:8px">Linked from</div>
+                      <sc-if value="{{ currentNote.hasBacklinks }}" hint-placeholder-val="{{ true }}">
+                        <sc-for list="{{ currentNote.backlinks }}" as="b" hint-placeholder-count="2">
+                          <div style="font-size:12.5px;color:rgba(243,242,242,0.6);padding:5px 0">↳ {{ b }}</div>
+                        </sc-for>
+                      </sc-if>
+                      <sc-if value="{{ currentNote.noBacklinks }}" hint-placeholder-val="{{ false }}">
+                        <div style="font-size:12px;color:rgba(243,242,242,0.35)">No notes link here yet.</div>
+                      </sc-if>
+
+                      <div style="font-size:10.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:rgba(243,242,242,0.3);margin:16px 0 14px">{{ currentNote.path }}</div>
+
+                      <div style="display:flex;align-items:center;justify-content:center;gap:8px;padding:11px 16px;border:1px solid rgba(255,255,255,0.18);cursor:pointer;font-size:13px;font-weight:600" style-hover="background:rgba(255,255,255,0.05)">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"></path><path d="M20 4l-9 9"></path><path d="M18 13v6H4V5h6"></path></svg>
+                        Open in Obsidian
+                      </div>
+                    </div>
+                  </div>
+                </sc-if>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{ isReview }}" hint-placeholder-val="{{ false }}">
+              <div style="padding:22px 28px;display:flex;flex-direction:column;align-items:center">
+                <div style="width:100%;max-width:520px;display:flex;justify-content:flex-end;margin-bottom:14px">
+                  <div style="font-size:12px;color:rgba(243,242,242,0.4)">{{ reviewStreak }}-day review streak</div>
+                </div>
+
+                <sc-if value="{{ reviewNothingDue }}" hint-placeholder-val="{{ false }}">
+                  <div style="padding:70px 0;text-align:center">
+                    <div style="font-size:17px;font-weight:700;font-family:var(--font-heading);margin-bottom:6px">Nothing due right now</div>
+                    <div style="font-size:13px;color:rgba(243,242,242,0.5)">Come back later, or review ahead if you'd like.</div>
+                  </div>
+                </sc-if>
+
+                <sc-if value="{{ reviewActive }}" hint-placeholder-val="{{ true }}">
+                  <div style="font-size:12px;color:rgba(243,242,242,0.45);margin-bottom:10px">{{ reviewRemaining }} remaining · {{ currentReview.course }}</div>
+                  <div style="width:100%;max-width:520px;min-height:220px;background:#1e1d22;border:1px solid rgba(255,255,255,0.08);display:flex;align-items:center;justify-content:center;padding:32px;text-align:center">
+                    <sc-if value="{{ reviewQueueView }}" hint-placeholder-val="{{ true }}">
+                      <div style="font-size:19px;font-weight:700;font-family:var(--font-heading);line-height:1.4">{{ currentReview.topic }}</div>
+                    </sc-if>
+                    <sc-if value="{{ reviewRevealed }}" hint-placeholder-val="{{ false }}">
+                      <div>
+                        <div style="font-size:15px;font-weight:600;margin-bottom:10px;color:rgba(243,242,242,0.55)">{{ currentReview.topic }}</div>
+                        <div style="font-size:13px;line-height:1.6;color:rgba(243,242,242,0.7)">{{ currentReview.reflection }}</div>
+                      </div>
+                    </sc-if>
+                  </div>
+
+                  <sc-if value="{{ reviewQueueView }}" hint-placeholder-val="{{ true }}">
+                    <div onClick="{{ reveal }}" style="margin-top:18px;font-size:13px;font-weight:600;padding:10px 24px;border:1px solid rgba(255,255,255,0.18);cursor:pointer" style-hover="background:rgba(255,255,255,0.05)">Reveal</div>
+                  </sc-if>
+                  <sc-if value="{{ reviewRevealed }}" hint-placeholder-val="{{ false }}">
+                    <div style="display:flex;gap:8px;margin-top:18px">
+                      <div style="font-size:13px;font-weight:600;padding:10px 18px;border:1px solid rgba(255,255,255,0.16);cursor:pointer;color:rgba(243,242,242,0.75)" style-hover="background:rgba(255,255,255,0.05)">Again</div>
+                      <div style="font-size:13px;font-weight:600;padding:10px 18px;border:1px solid rgba(255,255,255,0.16);cursor:pointer;color:rgba(243,242,242,0.75)" style-hover="background:rgba(255,255,255,0.05)">Hard</div>
+                      <div style="font-size:13px;font-weight:600;padding:10px 18px;border:1px solid rgba(255,255,255,0.16);cursor:pointer;color:rgba(243,242,242,0.75)" style-hover="background:rgba(255,255,255,0.05)">Good</div>
+                      <div style="font-size:13px;font-weight:700;padding:10px 18px;background:#ec3013;color:#f3f2f2;cursor:pointer" style-hover="background:#ff9783">Easy</div>
+                    </div>
+                  </sc-if>
+                </sc-if>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{ isSettings }}" hint-placeholder-val="{{ false }}">
+              <div style="padding:26px 28px;max-width:600px;display:flex;flex-direction:column;gap:22px">
+                <div style="background:#1e1d22;border:1px solid rgba(255,255,255,0.08)">
+                  <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:rgba(243,242,242,0.4);padding:12px 16px 0">Vault &amp; Sync</div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid rgba(255,255,255,0.06)">
+                    <div style="font-size:13px">Root folder</div>
+                    <div style="display:flex;align-items:center;gap:10px">
+                      <span style="font-size:11.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:rgba(243,242,242,0.5)">~/Documents/GradSchool Vault</span>
+                      <div style="font-size:12px;font-weight:600;padding:6px 11px;border:1px solid rgba(255,255,255,0.16);cursor:pointer" style-hover="background:rgba(255,255,255,0.05)">Change…</div>
+                    </div>
+                  </div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid rgba(255,255,255,0.06)">
+                    <div style="font-size:13px">Git remote</div>
+                    <input defaultValue="git@github.com:you/gradschool-vault.git" style="font-size:12.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#131217;border:1px solid rgba(255,255,255,0.12);color:#f3f2f2;padding:6px 9px;width:250px" />
+                  </div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px">
+                    <div style="font-size:13px">Auto-push interval</div>
+                    <div style="display:flex;gap:2px;background:#131217;border:1px solid rgba(255,255,255,0.1);padding:2px">
+                      <div style="font-size:11.5px;padding:5px 9px;color:rgba(243,242,242,0.5);cursor:pointer">Off</div>
+                      <div style="font-size:11.5px;padding:5px 9px;background:rgba(255,255,255,0.09);color:#f3f2f2;cursor:pointer">15m</div>
+                      <div style="font-size:11.5px;padding:5px 9px;color:rgba(243,242,242,0.5);cursor:pointer">30m</div>
+                      <div style="font-size:11.5px;padding:5px 9px;color:rgba(243,242,242,0.5);cursor:pointer">60m</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div style="background:#1e1d22;border:1px solid rgba(255,255,255,0.08)">
+                  <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:rgba(243,242,242,0.4);padding:12px 16px 0">Obsidian</div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px">
+                    <div style="font-size:13px">Vault name</div>
+                    <input defaultValue="GradSchool" style="font-size:13px;background:#131217;border:1px solid rgba(255,255,255,0.12);color:#f3f2f2;padding:6px 9px;width:200px" />
+                  </div>
+                </div>
+
+                <div style="background:#1e1d22;border:1px solid rgba(255,255,255,0.08)">
+                  <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:rgba(243,242,242,0.4);padding:12px 16px 0">Notifications</div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid rgba(255,255,255,0.06)">
+                    <div style="font-size:13px">Notify before class</div>
+                    <div style="display:flex;align-items:center;gap:8px">
+                      <input defaultValue="10" style="font-size:13px;background:#131217;border:1px solid rgba(255,255,255,0.12);color:#f3f2f2;padding:6px 9px;width:52px;text-align:center" />
+                      <span style="font-size:12px;color:rgba(243,242,242,0.5)">minutes</span>
+                    </div>
+                  </div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px">
+                    <div style="font-size:13px">Daily digest time</div>
+                    <input defaultValue="8:00 AM" style="font-size:13px;background:#131217;border:1px solid rgba(255,255,255,0.12);color:#f3f2f2;padding:6px 9px;width:100px" />
+                  </div>
+                </div>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{ isDesignSystem }}" hint-placeholder-val="{{ false }}">
+              <div style="padding:28px 32px;max-width:920px;display:flex;flex-direction:column;gap:32px">
+                <div>
+                  <div style="font-size:12px;color:rgba(243,242,242,0.45);line-height:1.6;background:#1e1d22;border:1px solid rgba(255,255,255,0.08);padding:14px 16px">
+                    Dark-mode-first pass, built on the bound Modernist system (Archivo type, 0pt radius, flush-left labels). Lucide-style line icons stand in for SF Symbols. Course data from the provided schedule; deadlines, notes, and review topics are invented placeholders for demo purposes. "Today" is mocked as Wed Oct 1, 2:30 PM.
+                  </div>
+                </div>
+
+                <div>
+                  <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:rgba(243,242,242,0.4);margin-bottom:12px">Color — dark mode</div>
+                  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px">
+                    <sc-for list="{{ paletteSwatches }}" as="sw" hint-placeholder-count="8">
+                      <div>
+                        <div style="height:52px;background:{{ sw.hex }};border:1px solid rgba(255,255,255,0.1)"></div>
+                        <div style="font-size:12px;font-weight:600;margin-top:6px">{{ sw.name }}</div>
+                        <div style="font-size:11px;color:rgba(243,242,242,0.45);font-family:ui-monospace,SFMono-Regular,Menlo,monospace">{{ sw.hex }}</div>
+                      </div>
+                    </sc-for>
+                  </div>
+                </div>
+
+                <div>
+                  <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:rgba(243,242,242,0.4);margin-bottom:12px">Type scale — Archivo</div>
+                  <div style="display:flex;flex-direction:column;gap:14px">
+                    <div><div style="font-size:22px;font-weight:800;font-family:var(--font-heading)">Screen title — 22 / 800</div></div>
+                    <div><div style="font-size:13px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:rgba(243,242,242,0.6)">Section header — 13 / 700 uppercase</div></div>
+                    <div><div style="font-size:14px;font-weight:400">Body text — 14 / 400 regular</div></div>
+                    <div><div style="font-size:12px;font-weight:400;color:rgba(243,242,242,0.55)">Secondary / caption — 12 / 400, 55% opacity</div></div>
+                    <div><div style="font-size:20px;font-weight:800;font-variant-numeric:tabular-nums;font-family:var(--font-heading)">2h 25m — numeric / countdown, 20 / 800 tabular</div></div>
+                  </div>
+                </div>
+
+                <div>
+                  <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:rgba(243,242,242,0.4);margin-bottom:12px">Spacing scale (pt)</div>
+                  <div style="display:flex;align-items:flex-end;gap:14px">
+                    <sc-for list="{{ spacingScale }}" as="sp" hint-placeholder-count="6">
+                      <div style="text-align:center">
+                        <div style="width:28px;height:{{ sp.px }}px;background:rgba(255,255,255,0.16)"></div>
+                        <div style="font-size:11px;color:rgba(243,242,242,0.45);margin-top:6px">{{ sp.label }}</div>
+                      </div>
+                    </sc-for>
+                  </div>
+                </div>
+
+                <div>
+                  <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:rgba(243,242,242,0.4);margin-bottom:12px">Component states (hover live)</div>
+                  <div style="display:flex;gap:24px;align-items:center;flex-wrap:wrap">
+                    <div style="font-size:13px;font-weight:600;padding:9px 16px;background:#ec3013;color:#f3f2f2;cursor:pointer" style-hover="background:#ff9783">Primary button</div>
+                    <div style="font-size:13px;font-weight:600;padding:9px 16px;border:1px solid rgba(255,255,255,0.16);cursor:pointer" style-hover="background:rgba(255,255,255,0.05)">Secondary button</div>
+                    <div style="font-size:13px;font-weight:600;padding:9px 16px;color:#ec3013;cursor:pointer" style-hover="background:rgba(236,48,19,0.12);color:#ff9783">Ghost button</div>
+                    <div style="font-size:13px;font-weight:600;padding:9px 16px;background:#ec3013;color:#f3f2f2;opacity:0.45">Disabled</div>
+                    <div style="font-size:13px;padding:9px 16px;background:#1e1d22;border:1px solid rgba(255,255,255,0.08);cursor:pointer" style-hover="background:#232228">List row (hover)</div>
+                  </div>
+                </div>
+
+                <div>
+                  <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:rgba(243,242,242,0.4);margin-bottom:12px">Radius &amp; elevation</div>
+                  <div style="font-size:13px;color:rgba(243,242,242,0.6);line-height:1.7">0pt corner radius everywhere, per the bound design system. Cards use a 1px hairline border (rgba(255,255,255,0.08)) rather than a shadow for elevation; overlays (popover, drag-over) add a soft drop shadow on top of the hairline.</div>
+                </div>
+              </div>
+            </sc-if>
+
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+const ACCENT = '#ec3013';
+const ACCENT_BRIGHT = '#ff9783';
+const SEL_BG = 'rgba(255,255,255,0.055)';
+const TEXT = '#f3f2f2';
+const TEXT_SEC = 'rgba(243,242,242,0.62)';
+
+class Component extends DCLogic {
+  state = {
+    screen: 'today',
+    sidebarExpanded: true,
+    scheduleState: 'populated',
+    deadlinesState: 'populated',
+    completedOpen: false,
+    resourcesCourse: 'algo',
+    resourcesDragging: false,
+    notesState: 'browse',
+    selectedNote: 0,
+    reviewState: 'queue',
+    menuPopoverOpen: false,
+  };
+
+  coursesData = [
+    { id: 'algo', name: 'Fundamental Algorithms', code: 'CSCI-GA 1170', instructor: 'Kempe' },
+    { id: 'pl', name: 'Programming Languages', code: 'CSCI-GA 2110', instructor: 'Plock' },
+    { id: 'ml', name: 'Machine Learning', code: 'CSCI-GA 2565', instructor: 'Cho' },
+  ];
+
+  sessionsByDay = {
+    Mon: [{ course: 'Programming Languages', start: '4:55 PM', end: '6:55 PM', instructor: 'Plock', room: '31 Washington Pl, Rm 401', startMin: 475, durMin: 120 }],
+    Tue: [{ course: 'Fundamental Algorithms', start: '10:15 AM', end: '12:15 PM', instructor: 'Kempe', room: 'Online (Blended)', startMin: 75, durMin: 120 }],
+    Wed: [
+      { course: 'Programming Languages', start: '11:15 AM', end: '12:05 PM', instructor: 'Kar', room: '31 Washington Pl, Rm 401', startMin: 135, durMin: 50 },
+      { course: 'Machine Learning', start: '4:55 PM', end: '6:55 PM', instructor: 'Cho', room: 'Cantor Film Ctr, Rm 101', startMin: 475, durMin: 120 },
+    ],
+    Thu: [{ course: 'Fundamental Algorithms', start: '11:15 AM', end: '12:05 PM', instructor: 'Ghai', room: '60 Fifth Ave, Rm 110', startMin: 135, durMin: 50 }],
+    Fri: [],
+  };
+
+  deadlinesData = [
+    { course: 'Programming Languages', title: 'Homework 3 — Type Checker', status: 'overdue', dueLabel: 'Overdue by 2 days' },
+    { course: 'Machine Learning', title: 'Project Proposal', status: 'today', dueLabel: 'Due today, 11:59 PM' },
+    { course: 'Fundamental Algorithms', title: 'PSet 4 — Union-Find', status: 'upcoming', dueLabel: 'Due in 3 days' },
+    { course: 'Fundamental Algorithms', title: 'PSet 3 — Divide & Conquer', status: 'done', dueLabel: 'Completed' },
+    { course: 'Machine Learning', title: 'Reading Response 2', status: 'done', dueLabel: 'Completed' },
+  ];
+
+  resourcesByCourse = {
+    algo: [
+      { name: 'Syllabus.pdf', type: 'pdf', path: 'Algorithms/Syllabus.pdf' },
+      { name: 'Lecture Slides — Weeks 1–4', type: 'link', path: 'Algorithms/slides-w1-4 (link)' },
+      { name: 'CLRS Ch. 22 scan.pdf', type: 'pdf', path: 'Algorithms/clrs-ch22.pdf' },
+      { name: 'Course Piazza', type: 'link', path: 'Algorithms/piazza (link)' },
+      { name: 'Recitation — Union-Find.pdf', type: 'pdf', path: 'Algorithms/recitation-uf.pdf' },
+    ],
+    pl: [
+      { name: 'Syllabus.pdf', type: 'pdf', path: 'Programming Languages/Syllabus.pdf' },
+      { name: 'OCaml Setup Guide', type: 'link', path: 'ProgrammingLanguages/ocaml-setup (link)' },
+      { name: 'pl-zoo (reference interpreters)', type: 'link', path: 'ProgrammingLanguages/pl-zoo (link)' },
+    ],
+    ml: [],
+  };
+
+  notesData = [
+    { title: 'Dynamic Programming — knapsack variants', tags: ['algorithms', 'review'], snippet: 'The 0/1 knapsack subproblem decomposes into an include/exclude choice at each item, memoizing on (index, remaining capacity)…', backlinks: ['Weekly Review — Oct 12', 'Fundamental Algorithms — syllabus'], path: 'Algorithms/dp-knapsack.md' },
+    { title: 'Union-Find amortized analysis', tags: ['algorithms'], snippet: 'Path compression combined with union by rank gives an amortized bound of α(n) per operation…', backlinks: ['Recitation notes — Sept 30'], path: 'Algorithms/union-find.md' },
+    { title: 'Type inference — Hindley–Milner', tags: ['programming-languages'], snippet: 'Principal types are unique up to renaming; the algorithm unifies constraints generated bottom-up…', backlinks: ['Programming Languages — Lecture 4'], path: 'ProgrammingLanguages/hindley-milner.md' },
+    { title: 'Backprop derivation', tags: ['machine-learning', 'math'], snippet: 'Applying the chain rule layer-wise gives the gradient of the loss with respect to each weight matrix…', backlinks: [], path: 'MachineLearning/backprop.md' },
+  ];
+
+  reviewQueueData = [
+    { course: 'Fundamental Algorithms', topic: 'Union-Find amortized bound proof', reflection: 'Path compression + union by rank ⇒ amortized α(n) per operation, where α is the inverse Ackermann function — effectively constant for all practical n.' },
+    { course: 'Fundamental Algorithms', topic: 'Master theorem — all three cases', reflection: 'Compare f(n) against n^(log_b a): case 1 the recursive calls dominate, case 2 they balance (extra log factor), case 3 the combine step dominates.' },
+    { course: 'Machine Learning', topic: 'Bias–variance tradeoff', reflection: 'Total error = bias² + variance + irreducible noise. Simpler models: higher bias, lower variance. More complex models: the reverse.' },
+  ];
+
+  segBg = (active) => active ? 'rgba(255,255,255,0.09)' : 'transparent';
+  segColor = (active) => active ? TEXT : 'rgba(243,242,242,0.5)';
+
+  setScreen = (s) => this.setState({ screen: s });
+  toggleSidebar = () => this.setState(s => ({ sidebarExpanded: !s.sidebarExpanded }));
+  toggleMenuPopover = () => this.setState(s => ({ menuPopoverOpen: !s.menuPopoverOpen }));
+  toggleCompleted = () => this.setState(s => ({ completedOpen: !s.completedOpen }));
+  toggleDragging = () => this.setState(s => ({ resourcesDragging: !s.resourcesDragging }));
+  reveal = () => this.setState({ reviewState: 'revealed' });
+
+  renderVals() {
+    const scr = this.state.screen;
+    const nav = (key) => ({ bg: this.segBg(scr === key), color: this.segColor(scr === key) });
+
+    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+    const dates = ['Sep 28', 'Sep 29', 'Sep 30', 'Oct 1', 'Oct 2'];
+    const todayIdx = 3;
+    const weekDays = days.map((d, i) => ({
+      name: d, date: dates[i], isToday: i === todayIdx,
+      headerBg: i === todayIdx ? 'rgba(255,255,255,0.04)' : 'transparent',
+      headerColor: i === todayIdx ? TEXT : 'rgba(243,242,242,0.65)',
+      colBg: i === todayIdx ? 'rgba(255,255,255,0.02)' : 'transparent',
+      sessions: (this.sessionsByDay[d] || []).map(s => ({ ...s, top: s.startMin, height: Math.max(s.durMin, 42) })),
+    }));
+    const hourMarks = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18].map(h => ({
+      top: (h - 9) * 60,
+      label: h === 12 ? '12 PM' : h > 12 ? (h - 12) + ' PM' : h + ' AM',
+    }));
+
+    const wed = this.sessionsByDay.Wed;
+    const todayClasses = wed.map(s => ({
+      course: s.course, instructor: s.instructor, room: s.room, start: s.start, end: s.end,
+      opacity: s.startMin < 335 ? 0.45 : 1,
+      dotColor: s.startMin < 335 ? 'rgba(243,242,242,0.3)' : ACCENT_BRIGHT,
+    }));
+
+    const deadlinesWithFlags = this.deadlinesData.map(d => ({
+      ...d,
+      isOverdue: d.status === 'overdue', isToday: d.status === 'today', isDone: d.status === 'done',
+      dotColor: d.status === 'overdue' ? ACCENT_BRIGHT : d.status === 'today' ? TEXT : 'rgba(243,242,242,0.4)',
+      labelColor: d.status === 'overdue' ? ACCENT_BRIGHT : d.status === 'today' ? TEXT : 'rgba(243,242,242,0.55)',
+    }));
+    const openDeadlines = deadlinesWithFlags.filter(d => !d.isDone);
+    const doneDeadlines = deadlinesWithFlags.filter(d => d.isDone);
+
+    const pendingToday = [
+      ...deadlinesWithFlags.filter(d => d.isToday).map(d => ({ isDeadline: true, isReview: false, label: d.title, course: d.course, meta: d.dueLabel })),
+      ...this.reviewQueueData.map(r => ({ isDeadline: false, isReview: true, label: r.topic, course: r.course, meta: 'Review due' })),
+    ];
+
+    const resourceList = (this.resourcesByCourse[this.state.resourcesCourse] || []).map(r => ({ ...r, isPdf: r.type === 'pdf', isLink: r.type === 'link' }));
+    const courses = this.coursesData.map(c => {
+      const count = (this.resourcesByCourse[c.id] || []).length;
+      const selected = c.id === this.state.resourcesCourse;
+      return {
+        ...c, count,
+        select: () => this.setState({ screen: 'resources', resourcesCourse: c.id }),
+        rowBg: (scr === 'resources' && selected) ? SEL_BG : 'transparent',
+        rowColor: (scr === 'resources' && selected) ? TEXT : TEXT_SEC,
+        tabColor: selected ? TEXT : 'rgba(243,242,242,0.5)',
+        tabBorder: selected ? ACCENT : 'transparent',
+      };
+    });
+    const resourcesCourseName = (this.coursesData.find(c => c.id === this.state.resourcesCourse) || this.coursesData[0]).name;
+
+    const notesList = this.notesData.map((n, i) => {
+      const selected = i === this.state.selectedNote;
+      return {
+        ...n, tagsStr: n.tags.join(', '), selected,
+        select: () => this.setState({ selectedNote: i }),
+        rowBg: selected ? SEL_BG : 'transparent',
+        rowBorder: selected ? ACCENT : 'transparent',
+        rowTextColor: selected ? TEXT : TEXT_SEC,
+      };
+    });
+    const cn = this.notesData[this.state.selectedNote] || this.notesData[0];
+    const currentNote = { ...cn, tagChips: cn.tags, hasBacklinks: cn.backlinks.length > 0, noBacklinks: cn.backlinks.length === 0 };
+
+    const currentReview = this.reviewQueueData[0];
+
+    return {
+      screenTitle: { today: 'Today', schedule: 'Weekly Schedule', deadlines: 'Deadlines', resources: 'Resources', notes: 'Notes', review: 'Review Queue', settings: 'Settings', designsystem: 'Design Reference' }[scr],
+      isToday: scr === 'today', isSchedule: scr === 'schedule', isDeadlines: scr === 'deadlines',
+      isResources: scr === 'resources', isNotes: scr === 'notes', isReview: scr === 'review',
+      isSettings: scr === 'settings', isDesignSystem: scr === 'designsystem',
+
+      setToday: () => this.setState({ screen: 'today' }),
+      setSchedule: () => this.setState({ screen: 'schedule' }),
+      setDeadlines: () => this.setState({ screen: 'deadlines' }),
+      setNotes: () => this.setState({ screen: 'notes' }),
+      setReview: () => this.setState({ screen: 'review' }),
+      setSettings: () => this.setState({ screen: 'settings' }),
+      setDesignSystem: () => this.setState({ screen: 'designsystem' }),
+      goToTodayFromPopover: () => this.setState({ screen: 'today', menuPopoverOpen: false }),
+
+      todayBg: nav('today').bg, todayColor: nav('today').color,
+      scheduleBg: nav('schedule').bg, scheduleColor: nav('schedule').color,
+      deadlinesBg: nav('deadlines').bg, deadlinesColor: nav('deadlines').color,
+      notesBg: nav('notes').bg, notesColor: nav('notes').color,
+      reviewBg: nav('review').bg, reviewColor: nav('review').color,
+      settingsBg: nav('settings').bg, settingsColor: nav('settings').color,
+      designsystemBg: nav('designsystem').bg, designsystemColor: nav('designsystem').color,
+
+      sidebarWidthPx: this.state.sidebarExpanded ? 232 : 56,
+      labelDisplay: this.state.sidebarExpanded ? 'inline' : 'none',
+      rowJustify: this.state.sidebarExpanded ? 'flex-start' : 'center',
+
+      toggleSidebar: this.toggleSidebar,
+      menuPopoverOpen: this.state.menuPopoverOpen,
+      menuBtnBg: this.state.menuPopoverOpen ? 'rgba(255,255,255,0.1)' : 'transparent',
+      toggleMenuPopover: this.toggleMenuPopover,
+
+      courses,
+      weekDays, hourMarks,
+      nextClassCourse: 'Machine Learning', nextClassTime: '4:55 PM', nextClassRoom: 'Cantor Film Ctr, Rm 101', nextClassCountdown: '2h 25m',
+      todayClasses, pendingToday,
+
+      scheduleState: this.state.scheduleState,
+      scheduleEmpty: this.state.scheduleState === 'empty', schedulePopulated: this.state.scheduleState === 'populated',
+      setScheduleEmpty: () => this.setState({ scheduleState: 'empty' }),
+      setSchedulePopulated: () => this.setState({ scheduleState: 'populated' }),
+      scheduleTabPopBg: this.segBg(this.state.scheduleState === 'populated'), scheduleTabPopColor: this.segColor(this.state.scheduleState === 'populated'),
+      scheduleTabEmptyBg: this.segBg(this.state.scheduleState === 'empty'), scheduleTabEmptyColor: this.segColor(this.state.scheduleState === 'empty'),
+
+      deadlinesState: this.state.deadlinesState,
+      deadlinesEmpty: this.state.deadlinesState === 'empty', deadlinesPopulated: this.state.deadlinesState === 'populated', deadlinesCaughtUp: this.state.deadlinesState === 'caughtup',
+      setDeadlinesEmpty: () => this.setState({ deadlinesState: 'empty' }),
+      setDeadlinesPopulated: () => this.setState({ deadlinesState: 'populated' }),
+      setDeadlinesCaughtUp: () => this.setState({ deadlinesState: 'caughtup' }),
+      dTabPopBg: this.segBg(this.state.deadlinesState === 'populated'), dTabPopColor: this.segColor(this.state.deadlinesState === 'populated'),
+      dTabCaughtBg: this.segBg(this.state.deadlinesState === 'caughtup'), dTabCaughtColor: this.segColor(this.state.deadlinesState === 'caughtup'),
+      dTabEmptyBg: this.segBg(this.state.deadlinesState === 'empty'), dTabEmptyColor: this.segColor(this.state.deadlinesState === 'empty'),
+      openDeadlines, doneDeadlines, doneCount: doneDeadlines.length,
+      showCompleted: this.state.deadlinesState === 'populated' && doneDeadlines.length > 0,
+      completedOpen: this.state.completedOpen, toggleCompleted: this.toggleCompleted,
+      completedChevronRotate: this.state.completedOpen ? 'rotate(90deg)' : 'rotate(0deg)',
+
+      resourcesCourseName, resourceList,
+      resourcesDragging: this.state.resourcesDragging, toggleDragging: this.toggleDragging,
+      dragBtnBg: this.state.resourcesDragging ? 'rgba(236,48,19,0.15)' : 'transparent', dragBtnColor: this.state.resourcesDragging ? ACCENT_BRIGHT : TEXT_SEC,
+      resourcesEmpty: !this.state.resourcesDragging && resourceList.length === 0,
+      resourcesListVisible: !this.state.resourcesDragging && resourceList.length > 0,
+
+      notesState: this.state.notesState,
+      notesEmpty: this.state.notesState === 'empty', notesBrowse: this.state.notesState === 'browse',
+      setNotesEmpty: () => this.setState({ notesState: 'empty' }),
+      setNotesBrowse: () => this.setState({ notesState: 'browse' }),
+      notesTabBrowseBg: this.segBg(this.state.notesState === 'browse'), notesTabBrowseColor: this.segColor(this.state.notesState === 'browse'),
+      notesTabEmptyBg: this.segBg(this.state.notesState === 'empty'), notesTabEmptyColor: this.segColor(this.state.notesState === 'empty'),
+      notesList, currentNote,
+
+      reviewState: this.state.reviewState,
+      reviewQueueView: this.state.reviewState === 'queue', reviewRevealed: this.state.reviewState === 'revealed', reviewNothingDue: this.state.reviewState === 'nothingdue',
+      reviewActive: this.state.reviewState !== 'nothingdue',
+      setReviewQueue: () => this.setState({ reviewState: 'queue' }),
+      setReviewRevealed: () => this.setState({ reviewState: 'revealed' }),
+      setReviewNothingDue: () => this.setState({ reviewState: 'nothingdue' }),
+      rTabQueueBg: this.segBg(this.state.reviewState === 'queue'), rTabQueueColor: this.segColor(this.state.reviewState === 'queue'),
+      rTabRevealedBg: this.segBg(this.state.reviewState === 'revealed'), rTabRevealedColor: this.segColor(this.state.reviewState === 'revealed'),
+      rTabNothingBg: this.segBg(this.state.reviewState === 'nothingdue'), rTabNothingColor: this.segColor(this.state.reviewState === 'nothingdue'),
+      reveal: this.reveal,
+      currentReview, reviewRemaining: this.reviewQueueData.length, reviewStreak: 12,
+
+      paletteSwatches: [
+        { name: 'Background (base)', hex: '#17161a' },
+        { name: 'Sidebar', hex: '#1b1a1e' },
+        { name: 'Elevated / card', hex: '#1e1d22' },
+        { name: 'Inset (fields)', hex: '#131217' },
+        { name: 'Primary text', hex: '#f3f2f2' },
+        { name: 'Secondary text', hex: 'rgba(243,242,242,.62)' },
+        { name: 'Accent / overdue', hex: '#ec3013' },
+        { name: 'Border / divider', hex: 'rgba(255,255,255,.08)' },
+      ],
+      spacingScale: [
+        { label: '4', px: 4 }, { label: '8', px: 8 }, { label: '12', px: 12 },
+        { label: '16', px: 16 }, { label: '24', px: 24 }, { label: '32', px: 32 },
+      ],
+    };
+  }
+}
+
+</script>
+</body>
+</html>
