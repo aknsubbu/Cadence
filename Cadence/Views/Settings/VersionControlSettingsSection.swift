@@ -132,6 +132,7 @@ struct VersionControlSettingsSection: View {
         switch minutes {
         case 0: "Disabled"
         case 60: "Every hour"
+        case 1440: "Every day"
         case let value where value % 60 == 0: "Every \(value / 60) hours"
         default: "Every \(minutes) minutes"
         }

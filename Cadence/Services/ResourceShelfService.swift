@@ -17,9 +17,13 @@ import Foundation
 import SwiftData
 
 nonisolated enum ResourceShelfService {
+    /// File extension written for a link resource (spec §3.4's "links, files, PDFs").
+    static let webLocationExtension = "webloc"
+
     enum CopyError: LocalizedError, Equatable {
         case sourceUnreadable(String)
         case destinationUnwritable(String)
+        case invalidURL
 
         var errorDescription: String? {
             switch self {
@@ -27,6 +31,8 @@ nonisolated enum ResourceShelfService {
                 "Cadence couldn't read \"\(name)\"."
             case let .destinationUnwritable(name):
                 "Cadence couldn't copy \"\(name)\" into the Resources folder."
+            case .invalidURL:
+                "Cadence needs a valid http:// or https:// URL to add a link."
             }
         }
     }
@@ -120,6 +126,87 @@ nonisolated enum ResourceShelfService {
             suffix += 1
         }
         return candidate
+    }
+
+    /// Writes a `.webloc` file into a course's Resources/ folder — the
+    /// plain-files-first way to add a link (spec §3.4's "links, files, PDFs"):
+    /// a `.webloc` is a real, Finder-openable file, not an app-only database
+    /// row. Mirrors `copyIntoShelf`'s shape (create-folder, unique-name,
+    /// vault-relative return path) but writes an XML property list instead of
+    /// copying bytes. Validates the scheme itself rather than trusting the
+    /// caller's UI validation, so this guarantee holds for any caller.
+    @discardableResult
+    static func writeLinkIntoShelf(url: URL, displayName: String, vaultURL: URL, courseCode: String) throws -> String {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            throw CopyError.invalidURL
+        }
+
+        let fileManager = FileManager.default
+        let folderURL = resourcesFolderURL(vaultURL: vaultURL, courseCode: courseCode)
+
+        do {
+            try fileManager.createDirectory(at: folderURL, withIntermediateDirectories: true)
+        } catch {
+            throw CopyError.destinationUnwritable(displayName)
+        }
+
+        let baseFileName = weblocFileName(displayName: displayName, url: url)
+        let destinationName = uniqueFileName(for: baseFileName, in: folderURL, fileManager: fileManager)
+        let destinationURL = folderURL.appendingPathComponent(destinationName)
+
+        let plist: [String: String] = ["URL": url.absoluteString]
+        do {
+            // XML format (not binary) so the file stays human-readable/diffable
+            // on disk, matching this app's plain-files philosophy.
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try data.write(to: destinationURL)
+        } catch {
+            throw CopyError.destinationUnwritable(destinationName)
+        }
+
+        return "\(resourcesRelativePath(courseCode: courseCode))/\(destinationName)"
+    }
+
+    /// Reads the target URL back out of a `.webloc` file on disk. Returns
+    /// `nil` on any parse failure rather than throwing — callers treat a
+    /// broken `.webloc` as "can't open" rather than a hard error.
+    static func weblocURL(at fileURL: URL) -> URL? {
+        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+        guard let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any]
+        else { return nil }
+        guard let urlString = plist["URL"] as? String else { return nil }
+        return URL(string: urlString)
+    }
+
+    /// Derives the `.webloc` filename: the sanitized display name if given,
+    /// else a slug of the URL's host+path, else a hardcoded fallback — never
+    /// an empty stem. Collision suffixing happens separately via
+    /// `uniqueFileName`.
+    static func weblocFileName(displayName: String, url: URL) -> String {
+        let sanitizedDisplayName = sanitizeFileNameComponent(displayName)
+        let stem = sanitizedDisplayName.isEmpty ? urlSlug(for: url) : sanitizedDisplayName
+        let finalStem = stem.isEmpty ? "link" : stem
+        return "\(finalStem).\(webLocationExtension)"
+    }
+
+    /// Strips characters illegal (or awkward) in a filename — path
+    /// separators, reserved punctuation — and trims surrounding whitespace.
+    /// Deliberately simple: this is a filename stem, not a full sanitizer.
+    static func sanitizeFileNameComponent(_ raw: String) -> String {
+        let illegalCharacters = CharacterSet(charactersIn: "/\\:*?\"<>|")
+        let cleaned = raw.components(separatedBy: illegalCharacters).joined()
+        return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A filename-safe slug derived from a URL's host and path, used when no
+    /// display name is given — e.g. `https://example.com/docs/syllabus` ->
+    /// `"example.com-docs-syllabus"`.
+    private static func urlSlug(for url: URL) -> String {
+        let host = url.host ?? ""
+        let path = url.path.replacingOccurrences(of: "/", with: "-")
+        let combined = host + path
+        let trimmed = combined.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return sanitizeFileNameComponent(trimmed)
     }
 
     // MARK: - Vault-relative paths (watcher event mapping)

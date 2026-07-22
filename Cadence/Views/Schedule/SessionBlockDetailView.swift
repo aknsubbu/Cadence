@@ -6,12 +6,26 @@
 //  (spec §3.1: "Tap a class block -> detail view"). Read-only summary plus an
 //  Edit button that hands off to the course editor sheet.
 //
+//  Also surfaces the course's indexed Obsidian notes (spec §3.1: "(location,
+//  instructor, notes)") — up to 5 most-recently-modified `NoteIndex` rows
+//  joined to this session's course by the loose `courseCode` string (NoteIndex
+//  has no relationships, per the app-wide convention; see NoteIndex.swift).
+//  Deep-linking reuses the Sprint 4 `ObsidianLinkBuilder` + `ObsidianSettingsStore`
+//  pattern from NotesView/ReviewView rather than re-deriving it.
+//
 
+import AppKit
+import SwiftData
 import SwiftUI
 
 struct SessionBlockDetailView: View {
     let session: UpcomingSession
     let onEdit: () -> Void
+
+    @Environment(VaultManager.self) private var vaultManager
+    @Query private var notes: [NoteIndex]
+
+    private let obsidianStore = ObsidianSettingsStore()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -40,6 +54,10 @@ struct SessionBlockDetailView: View {
 
             Divider()
 
+            notesSection
+
+            Divider()
+
             Button("Edit Course\u{2026}", action: onEdit)
                 .buttonStyle(.borderedProminent)
                 .tint(CadenceColor.accent)
@@ -56,6 +74,71 @@ struct SessionBlockDetailView: View {
             Text(text)
                 .font(.subheadline)
         }
+    }
+
+    // MARK: - Notes
+
+    private var notesSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("NOTES")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(CadenceColor.textTertiary)
+
+            if courseNotes.isEmpty {
+                Text("No notes for this course yet")
+                    .font(.subheadline)
+                    .foregroundStyle(CadenceColor.textTertiary)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(courseNotes, id: \.filePath) { note in
+                        noteRow(note)
+                    }
+                }
+            }
+        }
+    }
+
+    private func noteRow(_ note: NoteIndex) -> some View {
+        HStack(spacing: 6) {
+            Text(note.title.isEmpty ? displayName(for: note.filePath) : note.title)
+                .font(.subheadline)
+                .foregroundStyle(CadenceColor.textPrimary)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button {
+                openInObsidian(note)
+            } label: {
+                Image(systemName: "arrow.up.forward.app")
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(CadenceColor.accent)
+            .disabled(obsidianVaultName == nil)
+            .help("Open in Obsidian")
+        }
+    }
+
+    /// Up to 5 notes indexed for this session's course, most recently modified first.
+    private var courseNotes: [NoteIndex] {
+        notes
+            .filter { $0.courseCode == session.courseCode }
+            .sorted { $0.lastModified > $1.lastModified }
+            .prefix(5)
+            .map { $0 }
+    }
+
+    private var obsidianVaultName: String? {
+        obsidianStore.effectiveVaultName(vaultURL: vaultManager.currentVaultURL)
+    }
+
+    private func openInObsidian(_ note: NoteIndex) {
+        guard let vaultName = obsidianVaultName,
+              let url = ObsidianLinkBuilder.openURL(vaultName: vaultName, fileRelativePath: note.filePath)
+        else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    private func displayName(for filePath: String) -> String {
+        URL(fileURLWithPath: filePath).deletingPathExtension().lastPathComponent
     }
 }
 
@@ -75,4 +158,6 @@ struct SessionBlockDetailView: View {
         ),
         onEdit: {}
     )
+    .environment(VaultManager())
+    .modelContainer(for: NoteIndex.self, inMemory: true)
 }

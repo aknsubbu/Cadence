@@ -13,16 +13,24 @@ import SwiftUI
 struct VersionControlIndicator: View {
     @Environment(VersionControlModel.self) private var versionControl
 
+    /// Fixed metrics so the glyph and the push control (button/spinner, which swap
+    /// content types) share a common vertical center and don't reflow the pill.
+    private let glyphWidth: CGFloat = 16
+    private let controlHeight: CGFloat = 16
+
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .center, spacing: 8) {
             statusGlyph
             pushButton
         }
+        .frame(height: controlHeight)
     }
 
     private var statusGlyph: some View {
         Image(systemName: glyphName)
+            .imageScale(.medium)
             .foregroundStyle(glyphColor)
+            .frame(width: glyphWidth, height: controlHeight)
             .help(helpText)
             .accessibilityLabel(helpText)
     }
@@ -32,12 +40,17 @@ struct VersionControlIndicator: View {
         if versionControl.isPushing {
             ProgressView()
                 .controlSize(.small)
+                .frame(width: glyphWidth, height: controlHeight)
         } else {
             Button {
                 Task { await versionControl.pushNow() }
             } label: {
                 Label("Push Now", systemImage: "arrow.up.circle")
+                    .imageScale(.medium)
+                    .labelStyle(.iconOnly)
+                    .frame(width: glyphWidth, height: controlHeight)
             }
+            .buttonStyle(.plain)
             .help("Push committed changes to the configured remote")
         }
     }

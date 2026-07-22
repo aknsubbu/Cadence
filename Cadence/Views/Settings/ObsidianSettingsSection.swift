@@ -22,7 +22,8 @@ struct ObsidianSettingsSection: View {
     var body: some View {
         Section {
             LabeledContent("Obsidian Vault Name") {
-                TextField(placeholder, text: $draft)
+                TextField("Obsidian Vault Name", text: $draft, prompt: Text(placeholder))
+                    .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .frame(minWidth: 240)
                     .disableAutocorrection(true)

@@ -59,7 +59,7 @@ final class VersionControlModel {
     }
 
     /// Common auto-push interval choices offered in Settings (minutes; 0 = disabled).
-    static let autoPushIntervalOptions: [Int] = [0, 15, 30, 60, 120]
+    static let autoPushIntervalOptions: [Int] = [0, 15, 30, 60, 120, 1440]
 
     // MARK: Observable status
 

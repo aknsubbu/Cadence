@@ -117,6 +117,111 @@ struct ResourceShelfServiceTests {
         #expect(secondRelative == "FundAlgo/Resources/notes-2.pdf")
     }
 
+    // MARK: - writeLinkIntoShelf
+
+    @Test func writeLinkIntoShelfWritesAPlistParseableWeblocWithTheGivenURL() throws {
+        let vault = try makeTempVault()
+        defer { try? FileManager.default.removeItem(at: vault) }
+
+        let relativePath = try ResourceShelfService.writeLinkIntoShelf(
+            url: #require(URL(string: "https://example.com/docs/syllabus")),
+            displayName: "Syllabus",
+            vaultURL: vault,
+            courseCode: "FundAlgo"
+        )
+
+        #expect(relativePath == "FundAlgo/Resources/Syllabus.webloc")
+        let destination = vault.appendingPathComponent(relativePath)
+        #expect(FileManager.default.fileExists(atPath: destination.path))
+
+        let data = try Data(contentsOf: destination)
+        let plist = try #require(
+            try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: String]
+        )
+        #expect(plist["URL"] == "https://example.com/docs/syllabus")
+    }
+
+    @Test func writeLinkIntoShelfDerivesFilenameFromURLWhenDisplayNameIsEmpty() throws {
+        let vault = try makeTempVault()
+        defer { try? FileManager.default.removeItem(at: vault) }
+
+        let relativePath = try ResourceShelfService.writeLinkIntoShelf(
+            url: #require(URL(string: "https://example.com/docs/syllabus")),
+            displayName: "",
+            vaultURL: vault,
+            courseCode: "FundAlgo"
+        )
+
+        #expect(relativePath == "FundAlgo/Resources/example.com-docs-syllabus.webloc")
+    }
+
+    @Test func writeLinkIntoShelfSanitizesIllegalFilenameCharacters() throws {
+        let vault = try makeTempVault()
+        defer { try? FileManager.default.removeItem(at: vault) }
+
+        let relativePath = try ResourceShelfService.writeLinkIntoShelf(
+            url: #require(URL(string: "https://example.com")),
+            displayName: "Lecture: Notes/Slides?",
+            vaultURL: vault,
+            courseCode: "FundAlgo"
+        )
+
+        #expect(relativePath == "FundAlgo/Resources/Lecture NotesSlides.webloc")
+    }
+
+    @Test func writeLinkIntoShelfCollisionGetsUniqued() throws {
+        let vault = try makeTempVault()
+        defer { try? FileManager.default.removeItem(at: vault) }
+
+        let first = try ResourceShelfService.writeLinkIntoShelf(
+            url: #require(URL(string: "https://example.com/one")),
+            displayName: "Reading",
+            vaultURL: vault,
+            courseCode: "FundAlgo"
+        )
+        let second = try ResourceShelfService.writeLinkIntoShelf(
+            url: #require(URL(string: "https://example.com/two")),
+            displayName: "Reading",
+            vaultURL: vault,
+            courseCode: "FundAlgo"
+        )
+
+        #expect(first == "FundAlgo/Resources/Reading.webloc")
+        #expect(second == "FundAlgo/Resources/Reading-2.webloc")
+    }
+
+    @Test func writeLinkIntoShelfOfInvalidURLNeverWrites() throws {
+        let vault = try makeTempVault()
+        defer { try? FileManager.default.removeItem(at: vault) }
+
+        #expect(throws: ResourceShelfService.CopyError.self) {
+            try ResourceShelfService.writeLinkIntoShelf(
+                url: #require(URL(string: "ftp://example.com/file")),
+                displayName: "Bad Link",
+                vaultURL: vault,
+                courseCode: "FundAlgo"
+            )
+        }
+
+        let folder = vault.appendingPathComponent("FundAlgo/Resources", isDirectory: true)
+        let contents = try? FileManager.default.contentsOfDirectory(atPath: folder.path)
+        #expect(contents?.isEmpty ?? true)
+    }
+
+    @Test func weblocURLReadsBackTheURLWrittenByWriteLinkIntoShelf() throws {
+        let vault = try makeTempVault()
+        defer { try? FileManager.default.removeItem(at: vault) }
+
+        let relativePath = try ResourceShelfService.writeLinkIntoShelf(
+            url: #require(URL(string: "https://example.com/docs/syllabus")),
+            displayName: "Syllabus",
+            vaultURL: vault,
+            courseCode: "FundAlgo"
+        )
+        let readBack = ResourceShelfService.weblocURL(at: vault.appendingPathComponent(relativePath))
+        #expect(readBack == URL(string: "https://example.com/docs/syllabus"))
+    }
+
     // MARK: - scan
 
     @Test func scanOfMissingResourcesFolderReturnsEmptyRatherThanErroring() throws {
@@ -231,6 +336,31 @@ struct ResourceShelfServiceTests {
         let items = try context.fetch(FetchDescriptor<ResourceItem>())
         #expect(items.count == 1)
         #expect(items.first?.filePath == "FundAlgo/Resources/lec01.pdf")
+    }
+
+    /// Confirms a `.webloc` written by `writeLinkIntoShelf` isn't filtered
+    /// out by `scan`/`reconcile` — it's an ordinary file as far as the
+    /// scanner is concerned, so it surfaces in the store like any other
+    /// resource, with `fileType == "webloc"` for the view's icon/open-in-
+    /// browser branch to key off of.
+    @Test func reconcilePicksUpAWeblocWrittenByWriteLinkIntoShelf() throws {
+        let vault = try makeTempVault()
+        defer { try? FileManager.default.removeItem(at: vault) }
+        let context = try ModelContext(makeIsolatedContainer())
+
+        try ResourceShelfService.writeLinkIntoShelf(
+            url: #require(URL(string: "https://example.com/docs/syllabus")),
+            displayName: "Syllabus",
+            vaultURL: vault,
+            courseCode: "FundAlgo"
+        )
+
+        ResourceShelfService.reconcile(courseCode: "FundAlgo", vaultURL: vault, modelContext: context)
+
+        let items = try context.fetch(FetchDescriptor<ResourceItem>())
+        #expect(items.count == 1)
+        #expect(items.first?.filePath == "FundAlgo/Resources/Syllabus.webloc")
+        #expect(items.first?.fileType == "webloc")
     }
 
     @Test func reconcileDeletesRowsForFilesRemovedFromDisk() throws {
