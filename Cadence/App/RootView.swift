@@ -41,4 +41,5 @@ struct RootView: View {
 #Preview {
     RootView()
         .environment(VaultManager())
+        .environment(CalendarSyncManager())
 }

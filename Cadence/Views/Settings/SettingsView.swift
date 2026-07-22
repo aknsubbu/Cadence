@@ -24,6 +24,8 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+
+            CalendarSyncSettingsSection()
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
@@ -68,4 +70,5 @@ struct SettingsView: View {
 #Preview {
     SettingsView()
         .environment(VaultManager())
+        .environment(CalendarSyncManager())
 }
