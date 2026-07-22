@@ -14,6 +14,7 @@ import SwiftUI
 struct CourseEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    @Environment(VaultChangePublisher.self) private var changePublisher
 
     let existingCourses: [Course]
     let courseToEdit: Course?
@@ -151,6 +152,7 @@ struct CourseEditorView: View {
 
         do {
             try modelContext.save()
+            changePublisher.record(isEditing ? .courseEdited(code: trimmedCode) : .courseAdded(code: trimmedCode))
             dismiss()
         } catch {
             validationError = nil
@@ -180,6 +182,7 @@ struct CourseEditorView: View {
 
         modelContext.delete(courseToEdit)
         try? modelContext.save()
+        changePublisher.record(.courseDeleted(code: code))
         dismiss()
     }
 }
@@ -278,4 +281,5 @@ private struct SessionBlockEditorRow: View {
 
 #Preview {
     CourseEditorView(existingCourses: [])
+        .environment(VaultChangePublisher())
 }

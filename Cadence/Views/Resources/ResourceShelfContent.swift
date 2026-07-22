@@ -17,6 +17,7 @@ import UniformTypeIdentifiers
 
 struct ResourceShelfContent: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(VaultChangePublisher.self) private var changePublisher
 
     let course: Course
     let vaultURL: URL
@@ -165,6 +166,7 @@ struct ResourceShelfContent: View {
         // rescan of the same new file can never race into a duplicate insert
         // (see ResourceReconciler's idempotency note).
         ResourceShelfService.reconcile(courseCode: course.code, vaultURL: vaultURL, modelContext: modelContext)
+        changePublisher.record(.fileDropped(courseCode: course.code))
 
         if let lastError {
             copyErrorMessage = lastError

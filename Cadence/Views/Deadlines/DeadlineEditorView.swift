@@ -15,6 +15,7 @@ import SwiftUI
 struct DeadlineEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    @Environment(VaultChangePublisher.self) private var changePublisher
 
     let courses: [Course]
     let deadlineToEdit: Deadline?
@@ -116,6 +117,7 @@ struct DeadlineEditorView: View {
             return
         }
 
+        changePublisher.record(.deadlineChanged(courseCode: courseCode))
         dismiss()
         onSave(deadline)
     }
@@ -134,4 +136,5 @@ struct DeadlineEditorView: View {
 
 #Preview {
     DeadlineEditorView(courses: [], onSave: { _ in })
+        .environment(VaultChangePublisher())
 }

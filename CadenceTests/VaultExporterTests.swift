@@ -103,7 +103,7 @@ struct VaultExporterTests {
     }
 
     @Test func deadlinesJSONUsesISO8601WithExplicitOffset() throws {
-        let deadline = try DeadlineSnapshot(
+        let deadline = try DeadlineExportSnapshot(
             id: UUID(uuidString: "9F2A0000-0000-4000-8000-000000000002") ?? UUID(),
             courseCode: "FundAlgo",
             title: "Problem Set 3",
@@ -117,7 +117,7 @@ struct VaultExporterTests {
     }
 
     @Test func deadlinesJSONRoundTrips() throws {
-        let deadline = try DeadlineSnapshot(
+        let deadline = try DeadlineExportSnapshot(
             id: UUID(),
             courseCode: "FundAlgo",
             title: "Final Exam",
@@ -130,8 +130,8 @@ struct VaultExporterTests {
     }
 
     @Test func deadlinesJSONIsOrderStableRegardlessOfInputOrder() throws {
-        let a = DeadlineSnapshot(id: UUID(uuidString: "00000000-0000-4000-8000-00000000000A") ?? UUID(), courseCode: "C", title: "A", dueDate: .now, isComplete: false)
-        let b = DeadlineSnapshot(id: UUID(uuidString: "00000000-0000-4000-8000-00000000000B") ?? UUID(), courseCode: "C", title: "B", dueDate: .now, isComplete: false)
+        let a = DeadlineExportSnapshot(id: UUID(uuidString: "00000000-0000-4000-8000-00000000000A") ?? UUID(), courseCode: "C", title: "A", dueDate: .now, isComplete: false)
+        let b = DeadlineExportSnapshot(id: UUID(uuidString: "00000000-0000-4000-8000-00000000000B") ?? UUID(), courseCode: "C", title: "B", dueDate: .now, isComplete: false)
         let forward = try exporter.deadlinesJSON(for: [a, b])
         let reversed = try exporter.deadlinesJSON(for: [b, a])
         #expect(forward == reversed)
@@ -144,7 +144,7 @@ struct VaultExporterTests {
         defer { try? FileManager.default.removeItem(at: vault) }
 
         let course = sampleCourse()
-        let deadline = try DeadlineSnapshot(
+        let deadline = try DeadlineExportSnapshot(
             id: UUID(),
             courseCode: "FundAlgo",
             title: "PS1",
@@ -171,7 +171,7 @@ struct VaultExporterTests {
         defer { try? FileManager.default.removeItem(at: vault) }
 
         let course = sampleCourse()
-        let deadline = try DeadlineSnapshot(id: UUID(), courseCode: "FundAlgo", title: "PS1", dueDate: fixedDate("2026-02-01T23:59:00Z"), isComplete: false)
+        let deadline = try DeadlineExportSnapshot(id: UUID(), courseCode: "FundAlgo", title: "PS1", dueDate: fixedDate("2026-02-01T23:59:00Z"), isComplete: false)
         let snapshot = VaultSnapshot(courses: [course], deadlines: [deadline])
 
         try exporter.export(snapshot, to: vault)
@@ -191,7 +191,7 @@ struct VaultExporterTests {
         defer { try? FileManager.default.removeItem(at: vault) }
 
         // A deadline whose course no longer exists must not be silently lost.
-        let orphan = DeadlineSnapshot(id: UUID(), courseCode: "Ghost", title: "Left behind", dueDate: .now, isComplete: false)
+        let orphan = DeadlineExportSnapshot(id: UUID(), courseCode: "Ghost", title: "Left behind", dueDate: .now, isComplete: false)
         try exporter.export(VaultSnapshot(courses: [], deadlines: [orphan]), to: vault)
 
         let path = vault.appendingPathComponent("Ghost/deadlines.json")

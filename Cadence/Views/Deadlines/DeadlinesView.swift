@@ -18,6 +18,7 @@ import SwiftUI
 struct DeadlinesView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(CalendarSyncManager.self) private var calendarSync
+    @Environment(VaultChangePublisher.self) private var changePublisher
 
     @Query(sort: \Deadline.dueDate) private var deadlines: [Deadline]
     @Query(sort: \Course.name) private var courses: [Course]
@@ -185,6 +186,7 @@ struct DeadlinesView: View {
         } catch {
             return
         }
+        changePublisher.record(.deadlineChanged(courseCode: deadline.courseCode))
         syncAfterSave(deadline)
     }
 
@@ -192,6 +194,7 @@ struct DeadlinesView: View {
         let snapshot = DeadlineSnapshot(deadline)
         modelContext.delete(deadline)
         try? modelContext.save()
+        changePublisher.record(.deadlineChanged(courseCode: snapshot.courseCode))
         Task { @MainActor in
             let outcome = await DeadlineCalendarSync.apply(action: .delete, to: snapshot, using: calendarSync)
             if case let .failed(reason) = outcome {
@@ -313,4 +316,5 @@ private struct DeadlineRowView: View {
     DeadlinesView()
         .modelContainer(for: [Course.self, Deadline.self], inMemory: true)
         .environment(CalendarSyncManager())
+        .environment(VaultChangePublisher())
 }

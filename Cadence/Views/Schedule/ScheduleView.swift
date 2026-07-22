@@ -16,6 +16,7 @@ import UniformTypeIdentifiers
 
 struct ScheduleView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(VaultChangePublisher.self) private var changePublisher
     @Query(sort: \Course.name) private var courses: [Course]
 
     @State private var selectedSession: UpcomingSession?
@@ -186,6 +187,9 @@ struct ScheduleView: View {
                 modelContext.insert(course)
             }
             try modelContext.save()
+            for draft in summary.courses {
+                changePublisher.record(.courseAdded(code: draft.code))
+            }
 
             let createdCount = summary.courses.count
             importAlertMessage = "Imported \(createdCount) course\(createdCount == 1 ? "" : "s"), "
@@ -216,4 +220,5 @@ private enum CourseEditorContext: Identifiable {
 #Preview {
     ScheduleView()
         .modelContainer(for: Course.self, inMemory: true)
+        .environment(VaultChangePublisher())
 }

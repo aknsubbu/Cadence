@@ -54,7 +54,7 @@ nonisolated struct CourseSnapshot: Sendable, Equatable {
     var sessions: [SessionSnapshot]
 }
 
-nonisolated struct DeadlineSnapshot: Sendable, Equatable {
+nonisolated struct DeadlineExportSnapshot: Sendable, Equatable {
     var id: UUID
     var courseCode: String
     var title: String
@@ -64,7 +64,7 @@ nonisolated struct DeadlineSnapshot: Sendable, Equatable {
 
 nonisolated struct VaultSnapshot: Sendable, Equatable {
     var courses: [CourseSnapshot]
-    var deadlines: [DeadlineSnapshot]
+    var deadlines: [DeadlineExportSnapshot]
 
     static let empty = VaultSnapshot(courses: [], deadlines: [])
 }
@@ -137,7 +137,7 @@ nonisolated struct VaultExporter: Sendable {
 
     /// Emits the `deadlines.json` array for a set of records (one course folder's
     /// worth). Sorted by id for stability; ISO-8601 with explicit offset (UTC `Z`).
-    func deadlinesJSON(for deadlines: [DeadlineSnapshot]) throws -> Data {
+    func deadlinesJSON(for deadlines: [DeadlineExportSnapshot]) throws -> Data {
         let dtos = deadlines
             .sorted { $0.id.uuidString < $1.id.uuidString }
             .map {
@@ -224,13 +224,13 @@ nonisolated struct VaultExporter: Sendable {
         )
     }
 
-    func decodeDeadlines(fromJSON data: Data) throws -> [DeadlineSnapshot] {
+    func decodeDeadlines(fromJSON data: Data) throws -> [DeadlineExportSnapshot] {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let dtos = try decoder.decode([DeadlineFileDTO].self, from: data)
         return try dtos.map { dto in
             guard let id = UUID(uuidString: dto.id) else { throw VaultExportError.malformedID(dto.id) }
-            return DeadlineSnapshot(
+            return DeadlineExportSnapshot(
                 id: id,
                 courseCode: dto.courseCode,
                 title: dto.title,

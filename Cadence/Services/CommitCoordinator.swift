@@ -158,8 +158,8 @@ enum VaultSnapshotBuilder {
         )
     }
 
-    static func deadlineSnapshot(_ deadline: Deadline) -> DeadlineSnapshot {
-        DeadlineSnapshot(
+    static func deadlineSnapshot(_ deadline: Deadline) -> DeadlineExportSnapshot {
+        DeadlineExportSnapshot(
             id: deadline.id,
             courseCode: deadline.courseCode,
             title: deadline.title,
