@@ -18,6 +18,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     case deadlines
     case resources
     case notes
+    case search
     case review
     case analytics
     case settings
@@ -33,6 +34,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .deadlines: "Deadlines"
         case .resources: "Resources"
         case .notes: "Notes & Search"
+        case .search: "AI Search"
         case .review: "Review"
         case .analytics: "Analytics"
         case .settings: "Settings"
@@ -46,6 +48,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .deadlines: "checklist"
         case .resources: "folder"
         case .notes: "note.text"
+        case .search: "sparkle.magnifyingglass"
         case .review: "brain.head.profile"
         case .analytics: "chart.bar.xaxis"
         case .settings: "gearshape"

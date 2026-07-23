@@ -33,6 +33,8 @@ struct SettingsView: View {
             NotificationSettingsSection()
 
             VersionControlSettingsSection()
+
+            AIModelSettingsSection()
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
@@ -97,6 +99,7 @@ private struct SettingsPreview: View {
                 .environment(publisher)
                 .environment(versionControl)
                 .environment(notificationManager)
+                .environment(AIAvailabilityManager())
                 .modelContainer(container)
         } else {
             Text("Preview container unavailable")

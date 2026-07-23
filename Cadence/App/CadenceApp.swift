@@ -24,8 +24,12 @@
 //  store.
 //
 
+import HuggingFace
+import MLXHuggingFace
+import MLXLMCommon
 import SwiftData
 import SwiftUI
+import Tokenizers
 import UserNotifications
 
 @main
@@ -36,10 +40,11 @@ struct CadenceApp: App {
     @State private var versionControl: VersionControlModel
     @State private var notesIndex: NotesIndexModel
     @State private var notificationManager: NotificationManager
-    private let modelContainer: ModelContainer
+    @State private var aiAvailability = AIAvailabilityManager()
+    private let modelContainer: SwiftData.ModelContainer
 
     init() {
-        let container: ModelContainer
+        let container: SwiftData.ModelContainer
         do {
             container = try PersistenceController.makeContainer()
         } catch {
@@ -56,9 +61,24 @@ struct CadenceApp: App {
             modelContext: container.mainContext,
             publisher: publisher
         )
+        // AI features (§3.1, §3.5): real chat client + in-process embedder, both
+        // read from the same UserDefaults-backed settings a user configures in
+        // Settings > AI (oMLX). A bad/empty endpoint just means no chat client
+        // (`try?`) — the inferred-tag fallback and sidebar chat degrade to
+        // unavailable rather than crashing launch; embedding never needs oMLX at
+        // all, so it's unaffected either way.
+        let aiSettings = AIModelSettingsStore()
+        let chatClient = try? OMLXChatClient(endpoint: aiSettings.chatEndpoint, model: aiSettings.chatModel)
+        let embedder = MLXTextEmbedder(
+            modelId: aiSettings.embeddingModel,
+            downloader: #hubDownloader(),
+            tokenizerLoader: #huggingFaceTokenizerLoader()
+        )
         let notesIndexModel = NotesIndexModel(
             vaultManager: vault,
-            modelContext: container.mainContext
+            modelContext: container.mainContext,
+            embedder: embedder,
+            chatClient: chatClient
         )
         let notificationManagerModel = NotificationManager(modelContext: container.mainContext)
         notificationManagerModel.subscribeToVaultChanges(publisher)
@@ -79,9 +99,11 @@ struct CadenceApp: App {
                 .environment(versionControl)
                 .environment(notesIndex)
                 .environment(notificationManager)
+                .environment(aiAvailability)
                 .task { versionControl.activate() }
                 .task { notesIndex.activate() }
                 .task { await notificationManager.activate() }
+                .task { await aiAvailability.refresh(store: AIModelSettingsStore()) }
                 // Theme.swift is a dark-only palette (spec §3.10: "Dark mode as
                 // default theme"); pinning the color scheme stops system chrome
                 // (scrollbars, native controls) from clashing when the Mac is set

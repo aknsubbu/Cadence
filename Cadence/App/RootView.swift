@@ -5,23 +5,57 @@
 //  The app shell: a sidebar of AppSection cases driving a detail column. Every
 //  section is an empty-state stub in Sprint 0 except Settings (functional v0).
 //
+//  AI features (§3.5): the sidebar chat is a toggleable right-hand column at THIS
+//  level, not a per-tab view, so it stays open across any section. Deliberately an
+//  `HSplitView` (mirroring NotesView's own list/detail split), NOT SwiftUI's
+//  `.inspector` — `.inspector` grows the WINDOW by the panel's width when there
+//  isn't slack to give up, which reads as "the window just got bigger" rather than
+//  spec §3.5's "toggles open alongside whatever else is on screen, doesn't take
+//  over the window." `HSplitView` reflows within whatever window size is already
+//  on screen (shrinking the main content column to make room) and gives the user
+//  a draggable divider; the window itself only changes size if the user resizes it.
+//
 
 import SwiftData
 import SwiftUI
 
 struct RootView: View {
     @State private var selection: AppSection? = .today
+    @State private var isChatVisible = false
 
     var body: some View {
-        NavigationSplitView {
-            List(AppSection.allCases, selection: $selection) { section in
-                Label(section.title, systemImage: section.systemImage)
-                    .tag(section)
+        HSplitView {
+            NavigationSplitView {
+                List(AppSection.allCases, selection: $selection) { section in
+                    Label(section.title, systemImage: section.systemImage)
+                        .tag(section)
+                }
+                .navigationTitle("Cadence")
+                .navigationSplitViewColumnWidth(min: 200, ideal: 220)
+            } detail: {
+                detail(for: selection ?? .today)
+                    .toolbar {
+                        ToolbarItem {
+                            Button {
+                                isChatVisible.toggle()
+                            } label: {
+                                Label("AI Chat", systemImage: "bubble.left.and.text.bubble.right")
+                            }
+                            .help("Toggle the AI chat panel")
+                        }
+                    }
             }
-            .navigationTitle("Cadence")
-            .navigationSplitViewColumnWidth(min: 200, ideal: 220)
-        } detail: {
-            detail(for: selection ?? .today)
+            .frame(minWidth: 480)
+            .layoutPriority(1)
+
+            if isChatVisible {
+                SidebarChatView()
+                    .frame(minWidth: 280, idealWidth: 320, maxWidth: 480)
+                    .overlay(alignment: .leading) {
+                        CadenceColor.borderStrong
+                            .frame(width: 1)
+                    }
+            }
         }
     }
 
@@ -33,6 +67,7 @@ struct RootView: View {
         case .deadlines: DeadlinesView()
         case .resources: ResourcesView()
         case .notes: NotesView()
+        case .search: SearchView()
         case .review: ReviewView()
         case .analytics: AnalyticsView()
         case .settings: SettingsView()
@@ -61,7 +96,9 @@ private struct RootPreview: View {
             )
             let notesIndex = NotesIndexModel(
                 vaultManager: vault,
-                modelContext: container.mainContext
+                modelContext: container.mainContext,
+                embedder: FakeTextEmbedder(dimension: NoteSearchIndex.defaultVectorDimension),
+                chatClient: nil
             )
             RootView()
                 .environment(vault)
@@ -69,6 +106,7 @@ private struct RootPreview: View {
                 .environment(publisher)
                 .environment(versionControl)
                 .environment(notesIndex)
+                .environment(AIAvailabilityManager())
         } else {
             Text("Preview container unavailable")
         }
