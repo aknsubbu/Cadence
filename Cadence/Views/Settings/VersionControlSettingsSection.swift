@@ -5,8 +5,13 @@
 //  Sprint 5. The Settings UI for version control, kept as a self-contained view so
 //  it drops into SettingsView with a one-line insertion (Sprint 2 is editing the
 //  same file). Covers: repo status (state, last commit, last push, unpushed count),
-//  a "git init" offer when the vault isn't a repo, the git remote URL field, the
-//  auto-push interval picker, and actionable error surfacing.
+//  a "git init" offer when the vault isn't a repo, a manual "Push Now" action, the
+//  git remote URL field, the auto-push interval picker, and actionable error
+//  surfacing.
+//
+//  Push Now used to live in a RootView toolbar pill shown on every page; it moved
+//  here so commit/push controls live in one place instead of floating over every
+//  section (the toolbar pill is gone — see git history for VersionControlIndicator).
 //
 //  No credentials are ever entered or stored — the remote URL is handed to git,
 //  which uses the system's existing SSH/credential setup.
@@ -26,6 +31,7 @@ struct VersionControlSettingsSection: View {
             if versionControl.repoState == .notARepository {
                 enableRow
             }
+            pushRow
             remoteRow
             intervalPicker(model: $model)
             if let error = versionControl.lastErrorMessage {
@@ -70,6 +76,19 @@ struct VersionControlSettingsSection: View {
                     Text("\(versionControl.unpushedCount) unpushed commit\(versionControl.unpushedCount == 1 ? "" : "s")")
                         .font(.footnote)
                         .foregroundStyle(.tertiary)
+                }
+            }
+        }
+    }
+
+    private var pushRow: some View {
+        LabeledContent("Push") {
+            if versionControl.isPushing {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                Button("Push Now") {
+                    Task { await versionControl.pushNow() }
                 }
             }
         }

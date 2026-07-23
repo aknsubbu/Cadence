@@ -25,12 +25,40 @@ struct DeadlinesView: View {
 
     @State private var editorContext: DeadlineEditorContext?
     @State private var deadlineToDelete: Deadline?
+    @State private var selectedDate: Date?
+
+    /// Deadlines due on `selectedDate`, or every deadline when nothing's
+    /// selected — this is what the list below the calendar actually renders.
+    private var filteredDeadlines: [Deadline] {
+        guard let selectedDate else { return deadlines }
+        let calendar = Calendar.current
+        return deadlines.filter { calendar.isDate($0.dueDate, inSameDayAs: selectedDate) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let banner = syncBannerKind {
                 syncBannerView(banner)
                     .padding([.horizontal, .top], 24)
+            }
+
+            if !deadlines.isEmpty {
+                DeadlineCalendarView(deadlines: deadlines.map(DeadlineSnapshot.init), selectedDate: $selectedDate)
+                    .padding([.horizontal, .top], 24)
+            }
+
+            if let selectedDate {
+                HStack {
+                    Text("Deadlines on \(selectedDate.formatted(.dateTime.month(.abbreviated).day().year()))")
+                        .font(.system(.subheadline, weight: .bold))
+                        .foregroundStyle(CadenceColor.textSecondary)
+                    Spacer()
+                    Button("Show All") { self.selectedDate = nil }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 16)
             }
 
             if deadlines.isEmpty {
@@ -40,10 +68,16 @@ struct DeadlinesView: View {
                     message: "Assignments and exams you add will appear here, sorted by due date."
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if filteredDeadlines.isEmpty {
+                Text("No deadlines on this day.")
+                    .font(.subheadline)
+                    .foregroundStyle(CadenceColor.textTertiary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(24)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 10) {
-                        ForEach(deadlines) { deadline in
+                        ForEach(filteredDeadlines) { deadline in
                             DeadlineRowView(
                                 deadline: deadline,
                                 courseName: courseName(for: deadline.courseCode),
@@ -70,7 +104,7 @@ struct DeadlinesView: View {
         .sheet(item: $editorContext) { context in
             switch context {
             case .new:
-                DeadlineEditorView(courses: courses, onSave: syncAfterSave)
+                DeadlineEditorView(courses: courses, defaultDueDate: selectedDate, onSave: syncAfterSave)
             case let .existing(deadline):
                 DeadlineEditorView(courses: courses, deadlineToEdit: deadline, onSave: syncAfterSave)
             }

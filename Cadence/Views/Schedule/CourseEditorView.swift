@@ -51,7 +51,7 @@ struct CourseEditorView: View {
                     colorPicker
                 }
 
-                Section("Sessions") {
+                Section {
                     ForEach($sessions) { $block in
                         SessionBlockEditorRow(block: $block) {
                             sessions.removeAll { $0.id == block.id }
@@ -62,6 +62,10 @@ struct CourseEditorView: View {
                     } label: {
                         Label("Add Session", systemImage: "plus.circle")
                     }
+                } header: {
+                    Text("Sessions")
+                } footer: {
+                    Text("No fixed meeting time? Skip this — you can still track deadlines, resources, and notes for this course.")
                 }
 
                 if let validationError {

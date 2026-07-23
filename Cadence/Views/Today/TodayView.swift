@@ -25,6 +25,14 @@ struct TodayView: View {
         DeadlineListLogic.dueTodayOrOverdue(deadlines.map(DeadlineSnapshot.init), now: .now)
     }
 
+    /// Fallback shown under the "Deadlines Due" card only when nothing's due
+    /// today — the 5 closest upcoming deadlines, so the card isn't just an
+    /// empty "nothing due" message.
+    private var upcomingDeadlines: [DeadlineSnapshot] {
+        guard deadlinesDueToday.isEmpty else { return [] }
+        return DeadlineListLogic.upcoming(deadlines.map(DeadlineSnapshot.init), after: .now, limit: 5)
+    }
+
     private var reviewsDueToday: [ReviewTopicSnapshot] {
         ReviewQueueLogic.dueTopics(topics.map(ReviewTopicSnapshot.init), now: .now)
     }
@@ -69,6 +77,40 @@ struct TodayView: View {
                     .font(.subheadline)
                     .foregroundStyle(CadenceColor.textTertiary)
                     .padding(18)
+
+                if !upcomingDeadlines.isEmpty {
+                    Rectangle().fill(CadenceColor.border).frame(height: 1)
+
+                    Text("Coming Up")
+                        .font(.system(.caption, design: .default, weight: .bold))
+                        .foregroundStyle(CadenceColor.textSecondary)
+                        .padding(.horizontal, 18)
+                        .padding(.top, 12)
+                        .padding(.bottom, 6)
+
+                    ForEach(upcomingDeadlines) { deadline in
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(deadline.title)
+                                    .font(.system(.subheadline, design: .default, weight: .semibold))
+                                    .foregroundStyle(CadenceColor.textPrimary)
+                                Text(courseName(for: deadline.courseCode))
+                                    .font(.caption)
+                                    .foregroundStyle(CadenceColor.textSecondary)
+                            }
+                            Spacer()
+                            Text(DeadlineListLogic.countdownText(for: deadline, now: .now))
+                                .font(.system(.caption, weight: .semibold))
+                                .foregroundStyle(CadenceColor.textSecondary)
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 12)
+
+                        if deadline.id != upcomingDeadlines.last?.id {
+                            Rectangle().fill(CadenceColor.border).frame(height: 1)
+                        }
+                    }
+                }
             } else {
                 ForEach(deadlinesDueToday) { deadline in
                     HStack(spacing: 12) {

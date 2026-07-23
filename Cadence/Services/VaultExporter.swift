@@ -9,6 +9,8 @@
 //
 //    <vault>/<course.code>/course.yaml    (Yams)
 //    <vault>/<course.code>/deadlines.json (per-course, ISO-8601 dates)
+//    <vault>/<course.code>/Notes/         (empty folder, created up front)
+//    <vault>/<course.code>/Resources/     (empty folder, created up front)
 //
 //  DESIGN — built from the format doc's field list, never by reflecting the model.
 //  The encoder walks explicit, hand-written DTOs whose fields are exactly those in
@@ -214,6 +216,19 @@ nonisolated struct VaultExporter: Sendable {
         for course in snapshot.courses where !course.code.isEmpty {
             let folder = vaultURL.appendingPathComponent(course.code, isDirectory: true)
             try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+            // Notes/ and Resources/ per on-disk-format.md's course folder layout —
+            // created up front so a brand-new course (even one with zero session
+            // blocks) has both ready in Finder/Obsidian before anything's ever
+            // written into them, rather than Resources/ only appearing lazily on
+            // first drop (see ResourceShelfService) and Notes/ never appearing at all.
+            try fileManager.createDirectory(
+                at: folder.appendingPathComponent("Notes", isDirectory: true),
+                withIntermediateDirectories: true
+            )
+            try fileManager.createDirectory(
+                at: folder.appendingPathComponent("Resources", isDirectory: true),
+                withIntermediateDirectories: true
+            )
             let yaml = try courseYAML(for: course)
             try write(Data(yaml.utf8), to: folder.appendingPathComponent("course.yaml"))
         }

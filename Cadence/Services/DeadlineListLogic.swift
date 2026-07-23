@@ -70,4 +70,26 @@ nonisolated enum DeadlineListLogic {
             .filter { !$0.isComplete && $0.dueDate < endOfToday }
             .sorted { $0.dueDate < $1.dueDate }
     }
+
+    /// Today View's "coming up" fallback (spec §3.2): when nothing's due
+    /// today, the closest `limit` incomplete deadlines due on a later day —
+    /// gives the user a look-ahead instead of an empty card. Excludes
+    /// anything due today or earlier, since `dueTodayOrOverdue` already
+    /// covers that range.
+    static func upcoming(
+        _ deadlines: [DeadlineSnapshot],
+        after now: Date,
+        limit: Int = 5,
+        calendar: Calendar = .current
+    ) -> [DeadlineSnapshot] {
+        let startOfToday = calendar.startOfDay(for: now)
+        guard let endOfToday = calendar.date(byAdding: .day, value: 1, to: startOfToday) else {
+            return []
+        }
+        return deadlines
+            .filter { !$0.isComplete && $0.dueDate >= endOfToday }
+            .sorted { $0.dueDate < $1.dueDate }
+            .prefix(limit)
+            .map { $0 }
+    }
 }

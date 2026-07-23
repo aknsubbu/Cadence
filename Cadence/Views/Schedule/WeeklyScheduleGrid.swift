@@ -24,6 +24,10 @@ struct WeeklyScheduleGrid: View {
     private let weekdays: [Weekday] = [.monday, .tuesday, .wednesday, .thursday, .friday]
     private let hourHeight: CGFloat = 60
     private let gutterWidth: CGFloat = 52
+    /// Header row above the day grid (day name + "Today"), in both `timeGutter`
+    /// and each `dayColumn` — the current-time line's vertical offset has to
+    /// account for it to land on the same row as the hour gridlines.
+    private let headerHeight: CGFloat = 34
 
     private var allSessions: [UpcomingSession] {
         UpcomingSession.all(from: courses)
@@ -57,20 +61,57 @@ struct WeeklyScheduleGrid: View {
     }
 
     var body: some View {
-        ScrollView {
-            HStack(alignment: .top, spacing: 0) {
-                timeGutter
-                ForEach(weekdays) { day in
-                    dayColumn(day)
+        // `TimelineView` re-renders on its own schedule rather than a
+        // manually-managed Timer/@State, so the current-time line can't leak
+        // a subscription if this view is recreated by a parent redraw.
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            ScrollView {
+                ZStack(alignment: .topLeading) {
+                    HStack(alignment: .top, spacing: 0) {
+                        timeGutter
+                        ForEach(weekdays) { day in
+                            dayColumn(day)
+                        }
+                    }
+                    if let offset = currentTimeLineOffset(at: context.date) {
+                        currentTimeLine
+                            .offset(y: offset)
+                    }
                 }
+                .padding(.top, 8)
             }
-            .padding(.top, 8)
         }
+    }
+
+    /// Vertical offset for the current-time line, or `nil` if today isn't a
+    /// day this grid draws (weekend) or the current time falls outside the
+    /// grid's rendered hour range — matches the system Calendar app's "red
+    /// line" indicator, confined to the visible time axis.
+    private func currentTimeLineOffset(at date: Date) -> CGFloat? {
+        guard weekdays.contains(today) else { return nil }
+        let components = Calendar.current.dateComponents([.hour, .minute], from: date)
+        let minutes = (components.hour ?? 0) * 60 + (components.minute ?? 0)
+        guard minutes >= dayStartMinutes, minutes <= dayEndMinutes else { return nil }
+        return headerHeight + yOffset(forMinutes: minutes)
+    }
+
+    private var currentTimeLine: some View {
+        HStack(spacing: 0) {
+            Spacer().frame(width: gutterWidth + 6)
+            Circle()
+                .fill(.red)
+                .frame(width: 7, height: 7)
+                .offset(x: -3.5)
+            Rectangle()
+                .fill(.red)
+                .frame(height: 1.5)
+        }
+        .allowsHitTesting(false)
     }
 
     private var timeGutter: some View {
         VStack(alignment: .trailing, spacing: 0) {
-            Spacer().frame(height: 34) // aligns with the day-header row below
+            Spacer().frame(height: headerHeight) // aligns with the day-header row below
             ZStack(alignment: .topTrailing) {
                 Color.clear.frame(height: gridHeight)
                 ForEach(hourMarks, id: \.self) { minute in
@@ -98,7 +139,7 @@ struct WeeklyScheduleGrid: View {
                     .font(.system(size: 10.5))
                     .foregroundStyle(CadenceColor.textTertiary)
             }
-            .frame(height: 34)
+            .frame(height: headerHeight)
 
             ZStack(alignment: .topLeading) {
                 (isToday ? CadenceColor.surfaceCard.opacity(0.5) : Color.clear)

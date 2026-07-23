@@ -31,6 +31,7 @@ struct DeadlineEditorView: View {
     init(
         courses: [Course],
         deadlineToEdit: Deadline? = nil,
+        defaultDueDate: Date? = nil,
         onSave: @escaping (Deadline) -> Void
     ) {
         self.courses = courses
@@ -38,7 +39,7 @@ struct DeadlineEditorView: View {
         self.onSave = onSave
         _title = State(initialValue: deadlineToEdit?.title ?? "")
         _courseCode = State(initialValue: deadlineToEdit?.courseCode ?? courses.first?.code ?? "")
-        _dueDate = State(initialValue: deadlineToEdit?.dueDate ?? Self.defaultDueDate())
+        _dueDate = State(initialValue: deadlineToEdit?.dueDate ?? Self.defaultDueDate(onDay: defaultDueDate))
     }
 
     private var isEditing: Bool {
@@ -122,15 +123,18 @@ struct DeadlineEditorView: View {
         onSave(deadline)
     }
 
-    /// Defaults a new deadline to 11:59 PM today, a common assignment
-    /// due-time convention (matches docs/on-disk-format.md's example dueDate).
-    private static func defaultDueDate() -> Date {
+    /// Defaults a new deadline to 11:59 PM on `day` (or today, if `day` is
+    /// `nil`) — a common assignment due-time convention (matches
+    /// docs/on-disk-format.md's example dueDate). `day` lets a date picked in
+    /// DeadlineCalendarView pre-fill the due date while keeping the same
+    /// end-of-day time convention.
+    private static func defaultDueDate(onDay day: Date? = nil) -> Date {
         let calendar = Calendar.current
-        let endOfToday = calendar.date(
+        let endOfDay = calendar.date(
             bySettingHour: 23, minute: 59, second: 0,
-            of: .now
+            of: day ?? .now
         )
-        return endOfToday ?? .now
+        return endOfDay ?? .now
     }
 }
 

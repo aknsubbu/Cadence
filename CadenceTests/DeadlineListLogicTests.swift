@@ -127,4 +127,31 @@ struct DeadlineListLogicTests {
         let result = DeadlineListLogic.dueTodayOrOverdue([completedOverdue], now: now(), calendar: calendar())
         #expect(result.isEmpty)
     }
+
+    // MARK: - Today View fallback: upcoming
+
+    @Test func upcomingExcludesTodayAndPastKeepsOnlyLaterDays() {
+        let overdue = deadline(title: "Overdue", dueDate: now(dayOffset: -2))
+        let dueToday = deadline(title: "DueToday", dueDate: now(hour: 23))
+        let tomorrow = deadline(title: "Tomorrow", dueDate: now(dayOffset: 1))
+        let deadlines = [overdue, dueToday, tomorrow]
+
+        let result = DeadlineListLogic.upcoming(deadlines, after: now(hour: 9), calendar: calendar())
+
+        #expect(result.map(\.title) == ["Tomorrow"])
+    }
+
+    @Test func upcomingIsSortedAscendingAndCappedAtLimit() {
+        let deadlines = (1 ... 7).map { deadline(title: "Day\($0)", dueDate: now(dayOffset: $0)) }.shuffled()
+
+        let result = DeadlineListLogic.upcoming(deadlines, after: now(), limit: 5, calendar: calendar())
+
+        #expect(result.map(\.title) == ["Day1", "Day2", "Day3", "Day4", "Day5"])
+    }
+
+    @Test func upcomingExcludesCompletedItems() {
+        let completed = deadline(title: "Done", dueDate: now(dayOffset: 1), isComplete: true)
+        let result = DeadlineListLogic.upcoming([completed], after: now(), calendar: calendar())
+        #expect(result.isEmpty)
+    }
 }

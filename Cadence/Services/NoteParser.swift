@@ -202,7 +202,11 @@ nonisolated enum NoteParser {
 /// Collects heading texts in document order and remembers the first H1's text. A
 /// `MarkupWalker` rather than manual recursion so nested headings (e.g. inside a
 /// blockquote) are still captured.
-private struct HeadingCollector: MarkupWalker {
+/// `nonisolated`: a private helper of `NoteParser` (itself `nonisolated`, see the
+/// file header) — without this it inherits the target's MainActor default
+/// isolation, and both constructing it and visiting with it from `parse(...)`
+/// become main-actor-only calls in this off-main parsing path.
+private nonisolated struct HeadingCollector: MarkupWalker {
     var headers: [String] = []
     var firstH1Text: String?
 

@@ -246,6 +246,30 @@ struct VaultExporterTests {
         #expect(json1 == json2)
     }
 
+    @Test func exportCreatesNotesAndResourcesSubfoldersForEveryCourse() throws {
+        let vault = try makeTempVault()
+        defer { try? FileManager.default.removeItem(at: vault) }
+
+        // Zero-session course: the subfolders must appear regardless of
+        // whether the course has any schedule at all.
+        var scheduleFreeCourse = sampleCourse()
+        scheduleFreeCourse.code = "SelfStudy"
+        scheduleFreeCourse.sessions = []
+
+        try exporter.export(VaultSnapshot(courses: [sampleCourse(), scheduleFreeCourse], deadlines: []), to: vault)
+
+        for code in ["FundAlgo", "SelfStudy"] {
+            var isDirectory: ObjCBool = false
+            let notesPath = vault.appendingPathComponent("\(code)/Notes").path
+            let resourcesPath = vault.appendingPathComponent("\(code)/Resources").path
+
+            #expect(FileManager.default.fileExists(atPath: notesPath, isDirectory: &isDirectory))
+            #expect(isDirectory.boolValue)
+            #expect(FileManager.default.fileExists(atPath: resourcesPath, isDirectory: &isDirectory))
+            #expect(isDirectory.boolValue)
+        }
+    }
+
     @Test func orphanDeadlineIsStillWrittenNotDropped() throws {
         let vault = try makeTempVault()
         defer { try? FileManager.default.removeItem(at: vault) }

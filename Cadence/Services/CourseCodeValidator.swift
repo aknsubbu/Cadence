@@ -10,7 +10,12 @@
 
 import Foundation
 
-enum CourseCodeValidator {
+// nonisolated: pure string/UUID logic over `Course` (itself `nonisolated` — see
+// Course.swift) with no actor affinity. Called from ICSParser, which is also
+// `nonisolated` so it can run off the main actor; without this, the target's
+// MainActor default isolation would make these static methods MainActor-only
+// and ICSParser's calls into them a synchronous-context violation.
+nonisolated enum CourseCodeValidator {
     enum ValidationError: LocalizedError, Equatable {
         case empty
         case containsSlash

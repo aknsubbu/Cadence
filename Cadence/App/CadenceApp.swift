@@ -14,6 +14,15 @@
 //  container applied to it directly — a scene's `@Query` views only see a
 //  container that scene itself was given, not one attached to a sibling scene.
 //
+//  `MenuBarExtra`'s `label:` closure (the status-bar icon) is hosted as the
+//  NSStatusItem's button, outside the normal scene view hierarchy the
+//  `.modelContainer` scene modifier injects into — its `@Query` fires before
+//  that environment reaches it, logging "Set a .modelContext in view's
+//  environment to use Query" at launch. Applying `.modelContainer` directly
+//  to both the `label:` and `content:` views (not just the scene) works
+//  around this; it's a cheap re-injection of the same container, not a new
+//  store.
+//
 
 import SwiftData
 import SwiftUI
@@ -83,9 +92,11 @@ struct CadenceApp: App {
 
         MenuBarExtra {
             MenuBarContentView()
+                .modelContainer(modelContainer)
                 .preferredColorScheme(.dark)
         } label: {
             MenuBarLabel()
+                .modelContainer(modelContainer)
         }
         .menuBarExtraStyle(.window)
         .modelContainer(modelContainer)

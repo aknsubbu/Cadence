@@ -22,11 +22,6 @@ struct RootView: View {
             .navigationSplitViewColumnWidth(min: 200, ideal: 220)
         } detail: {
             detail(for: selection ?? .today)
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        VersionControlIndicator()
-                    }
-                }
         }
     }
 

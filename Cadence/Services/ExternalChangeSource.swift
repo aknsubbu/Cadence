@@ -38,8 +38,15 @@ final class ExternalChangeSource: VaultChangeSource {
         ) { [weak self] changedURLs in
             // FSEvents delivers on a background queue.
             guard changedURLs.contains(where: ExternalChangeSource.isExternalEdit) else { return }
+            // Snapshot `self` to a `let` here, in the nonisolated/background
+            // closure, before crossing into the Task below — capturing the
+            // `weak var self` directly from concurrently-executing code is
+            // what Swift 6 flags (the weak *variable* isn't safe to reference
+            // that way, independent of `ExternalChangeSource` itself being
+            // `@MainActor`).
+            guard let self else { return }
             Task { @MainActor in
-                self?.report?(.externalEdit)
+                self.report?(.externalEdit)
             }
         }
         watcher.start()
