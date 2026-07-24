@@ -1,10 +1,10 @@
 //
-//  OMLXChatClientTests.swift
+//  OpenAICompatibleChatClientTests.swift
 //  CadenceTests
 //
-//  Exercises OMLXChatClient's request/response handling without any real network
-//  call, via a stubbed `URLProtocol` registered on an isolated `URLSession` — the
-//  first HTTP-stubbing precedent in this codebase, since HTTP is entirely new
+//  Exercises OpenAICompatibleChatClient's request/response handling without any real
+//  network call, via a stubbed `URLProtocol` registered on an isolated `URLSession` —
+//  the first HTTP-stubbing precedent in this codebase, since HTTP is entirely new
 //  (everything before this was file-system or shelled-out `git`).
 //
 
@@ -18,6 +18,7 @@ private final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var lastRequest: URLRequest?
     nonisolated(unsafe) static var responseData: Data = .init()
     nonisolated(unsafe) static var statusCode: Int = 200
+    nonisolated(unsafe) static var responseHeaders: [String: String] = [:]
     nonisolated(unsafe) static var failWithError: Error?
 
     override class func canInit(with _: URLRequest) -> Bool {
@@ -36,11 +37,13 @@ private final class StubURLProtocol: URLProtocol, @unchecked Sendable {
             return
         }
 
+        var headers = Self.responseHeaders
+        headers["Content-Type"] = "application/json"
         let response = HTTPURLResponse(
             url: request.url ?? URL(string: "http://127.0.0.1:9876")!,
             statusCode: Self.statusCode,
             httpVersion: "HTTP/1.1",
-            headerFields: ["Content-Type": "application/json"]
+            headerFields: headers
         )!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Self.responseData)
@@ -53,7 +56,7 @@ private final class StubURLProtocol: URLProtocol, @unchecked Sendable {
 // Serialized: every test mutates StubURLProtocol's shared static response/request
 // state, so parallel execution would race across tests.
 @Suite(.serialized)
-struct OMLXChatClientTests {
+struct OpenAICompatibleChatClientTests {
     private func makeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubURLProtocol.self]
@@ -64,6 +67,7 @@ struct OMLXChatClientTests {
         StubURLProtocol.lastRequest = nil
         StubURLProtocol.responseData = Data()
         StubURLProtocol.statusCode = 200
+        StubURLProtocol.responseHeaders = [:]
         StubURLProtocol.failWithError = nil
     }
 
@@ -73,7 +77,7 @@ struct OMLXChatClientTests {
         reset()
         StubURLProtocol.responseData = Data(#"{"choices":[{"message":{"content":"hi"}}]}"#.utf8)
 
-        let client = try OMLXChatClient(
+        let client = try OpenAICompatibleChatClient(
             endpoint: #require(URL(string: "http://127.0.0.1:9876")),
             model: "test-model",
             session: makeSession()
@@ -105,7 +109,7 @@ struct OMLXChatClientTests {
         reset()
         StubURLProtocol.responseData = Data(#"{"choices":[{"message":{"content":"hi"}}]}"#.utf8)
 
-        let client = try OMLXChatClient(
+        let client = try OpenAICompatibleChatClient(
             endpoint: #require(URL(string: "http://127.0.0.1:9876")),
             model: "test-model",
             session: makeSession()
@@ -119,13 +123,48 @@ struct OMLXChatClientTests {
         #expect(json["temperature"] == nil)
     }
 
+    // MARK: - BYOK
+
+    @Test func sendsBearerAuthorizationHeaderWhenAPIKeyProvided() async throws {
+        reset()
+        StubURLProtocol.responseData = Data(#"{"choices":[{"message":{"content":"hi"}}]}"#.utf8)
+
+        let client = try OpenAICompatibleChatClient(
+            endpoint: #require(URL(string: "https://api.groq.com/openai")),
+            model: "llama-3.1-8b-instant",
+            apiKey: "gsk_test_key",
+            session: makeSession()
+        )
+
+        _ = try await client.complete(messages: [ChatMessage(role: .user, content: "hi")], temperature: nil)
+
+        let request = try #require(StubURLProtocol.lastRequest)
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer gsk_test_key")
+    }
+
+    @Test func omitsAuthorizationHeaderWhenAPIKeyIsNil() async throws {
+        reset()
+        StubURLProtocol.responseData = Data(#"{"choices":[{"message":{"content":"hi"}}]}"#.utf8)
+
+        let client = try OpenAICompatibleChatClient(
+            endpoint: #require(URL(string: "http://127.0.0.1:9876")),
+            model: "test-model",
+            session: makeSession()
+        )
+
+        _ = try await client.complete(messages: [ChatMessage(role: .user, content: "hi")], temperature: nil)
+
+        let request = try #require(StubURLProtocol.lastRequest)
+        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+    }
+
     // MARK: - Response decoding
 
     @Test func decodesContentFromChoices() async throws {
         reset()
         StubURLProtocol.responseData = Data(#"{"choices":[{"message":{"content":"The answer is 42."}}]}"#.utf8)
 
-        let client = try OMLXChatClient(
+        let client = try OpenAICompatibleChatClient(
             endpoint: #require(URL(string: "http://127.0.0.1:9876")),
             model: "test-model",
             session: makeSession()
@@ -135,6 +174,64 @@ struct OMLXChatClientTests {
         #expect(result == "The answer is 42.")
     }
 
+    // MARK: - Rate limiting
+
+    @Test func rateLimitParsesRetryAfterHeaderInSeconds() async throws {
+        reset()
+        StubURLProtocol.statusCode = 429
+        StubURLProtocol.responseHeaders = ["Retry-After": "2"]
+        StubURLProtocol.responseData = Data(#"{"error":"rate limit exceeded"}"#.utf8)
+
+        let client = try OpenAICompatibleChatClient(
+            endpoint: #require(URL(string: "https://api.groq.com/openai")),
+            model: "test-model",
+            apiKey: "key",
+            session: makeSession()
+        )
+
+        do {
+            _ = try await client.complete(messages: [ChatMessage(role: .user, content: "hi")], temperature: nil)
+            Issue.record("Expected rateLimited to be thrown")
+        } catch let OpenAICompatibleChatClient.ClientError.rateLimited(retryAfterSeconds) {
+            #expect(retryAfterSeconds == 2)
+        }
+    }
+
+    @Test func rateLimitWithoutRetryAfterHeaderStillThrowsRateLimited() async throws {
+        reset()
+        StubURLProtocol.statusCode = 429
+        StubURLProtocol.responseData = Data(#"{"error":"rate limit exceeded"}"#.utf8)
+
+        let client = try OpenAICompatibleChatClient(
+            endpoint: #require(URL(string: "https://api.groq.com/openai")),
+            model: "test-model",
+            apiKey: "key",
+            session: makeSession()
+        )
+
+        do {
+            _ = try await client.complete(messages: [ChatMessage(role: .user, content: "hi")], temperature: nil)
+            Issue.record("Expected rateLimited to be thrown")
+        } catch let OpenAICompatibleChatClient.ClientError.rateLimited(retryAfterSeconds) {
+            #expect(retryAfterSeconds == nil)
+        }
+    }
+
+    @Test func rateLimitedErrorDescriptionIncludesRoundedUpSecondCount() {
+        let error = OpenAICompatibleChatClient.ClientError.rateLimited(retryAfterSeconds: 7.2)
+        #expect(error.errorDescription == "Rate limit reached. Try again in 8 seconds.")
+    }
+
+    @Test func rateLimitedErrorDescriptionSingularizesOneSecond() {
+        let error = OpenAICompatibleChatClient.ClientError.rateLimited(retryAfterSeconds: 1)
+        #expect(error.errorDescription == "Rate limit reached. Try again in 1 second.")
+    }
+
+    @Test func rateLimitedErrorDescriptionWithoutRetryAfterIsGeneric() {
+        let error = OpenAICompatibleChatClient.ClientError.rateLimited(retryAfterSeconds: nil)
+        #expect(error.errorDescription == "Rate limit reached. Try again shortly.")
+    }
+
     // MARK: - Error paths
 
     @Test func throwsOnNonSuccessStatus() async throws {
@@ -142,7 +239,7 @@ struct OMLXChatClientTests {
         StubURLProtocol.statusCode = 500
         StubURLProtocol.responseData = Data(#"{"error":"boom"}"#.utf8)
 
-        let client = try OMLXChatClient(
+        let client = try OpenAICompatibleChatClient(
             endpoint: #require(URL(string: "http://127.0.0.1:9876")),
             model: "test-model",
             session: makeSession()
@@ -157,7 +254,7 @@ struct OMLXChatClientTests {
         reset()
         StubURLProtocol.responseData = Data("not json at all".utf8)
 
-        let client = try OMLXChatClient(
+        let client = try OpenAICompatibleChatClient(
             endpoint: #require(URL(string: "http://127.0.0.1:9876")),
             model: "test-model",
             session: makeSession()
@@ -172,7 +269,7 @@ struct OMLXChatClientTests {
         reset()
         StubURLProtocol.responseData = Data(#"{"choices":[]}"#.utf8)
 
-        let client = try OMLXChatClient(
+        let client = try OpenAICompatibleChatClient(
             endpoint: #require(URL(string: "http://127.0.0.1:9876")),
             model: "test-model",
             session: makeSession()

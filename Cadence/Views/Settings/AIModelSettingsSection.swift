@@ -2,11 +2,17 @@
 //  AIModelSettingsSection.swift
 //  Cadence
 //
-//  AI features, Tier 2 (docs/ai-features-spec.md §1, §8.1). Settings UI for the oMLX
-//  connection: endpoint URL + chat/embedding model names, plus a live "is it running"
-//  status row — mirrors ObsidianSettingsSection's exact pattern (own store instance,
-//  `@State private var draft` fields seeded via `.onAppear`, written back via
-//  `.onChange(of:)`).
+//  AI features, Tier 2 (docs/ai-features-spec.md §1, §8.1). Settings UI for the chat
+//  connection: a provider picker (oMLX / Groq / OpenAI / Custom — see `AIProvider`),
+//  endpoint URL, chat/embedding model names, a BYOK API key field (shown only for
+//  providers that need one), and a live "is it running" status row — mirrors
+//  ObsidianSettingsSection's exact pattern (own store instance, `@State private var
+//  draft` fields seeded via `.onAppear`, written back via `.onChange(of:)`).
+//
+//  The API key draft is intentionally NOT written back on every keystroke like the
+//  other fields — it's only persisted (to Keychain, via `AIModelSettingsStore.apiKey`)
+//  when the field loses focus or the user hits "Save Key", so a key isn't written to
+//  Keychain character-by-character while still being typed.
 //
 //  INTEGRATION NOTE: this view reads `AIAvailabilityManager` via
 //  `@Environment(AIAvailabilityManager.self)`. It is NOT wired into
@@ -22,21 +28,31 @@ struct AIModelSettingsSection: View {
     @Environment(AIAvailabilityManager.self) private var availability
 
     private let store = AIModelSettingsStore()
+    @State private var provider: AIProvider = .oMLX
     @State private var chatEndpointDraft: String = ""
     @State private var chatModelDraft: String = ""
     @State private var embeddingModelDraft: String = ""
+    @State private var apiKeyDraft: String = ""
+    @State private var apiKeySaved = false
 
     var body: some View {
         Section {
+            providerPicker
+
             LabeledContent("Chat Endpoint") {
                 TextField("Chat Endpoint", text: $chatEndpointDraft, prompt: Text("http://127.0.0.1:9876"))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .frame(minWidth: 240)
                     .disableAutocorrection(true)
+                    .disabled(provider != .custom)
                     .onChange(of: chatEndpointDraft) { _, newValue in
                         store.chatEndpoint = newValue
                     }
+            }
+
+            if provider.requiresAPIKey {
+                apiKeyRow
             }
 
             LabeledContent("Chat Model") {
@@ -63,16 +79,54 @@ struct AIModelSettingsSection: View {
 
             statusRow
         } header: {
-            Text("AI (oMLX)")
+            Text("AI")
         } footer: {
-            Text("Cadence talks to oMLX, a local inference server you run yourself (like Obsidian) — it never launches or supervises it. Point this at oMLX's OpenAI-compatible endpoint and the model names it's serving.")
+            Text(footerText)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
         .onAppear {
+            provider = store.provider
             chatEndpointDraft = store.chatEndpoint
             chatModelDraft = store.chatModel
             embeddingModelDraft = store.embeddingModel
+            apiKeySaved = store.apiKey?.isEmpty == false
+        }
+    }
+
+    private var providerPicker: some View {
+        Picker("Provider", selection: $provider) {
+            ForEach(AIProvider.allCases) { option in
+                Text(option.displayName).tag(option)
+            }
+        }
+        .onChange(of: provider) { _, newValue in
+            store.provider = newValue
+            // Prefill the endpoint from the preset when one exists; leave it alone for
+            // `.custom` so any endpoint the user already typed survives switching to it.
+            if let preset = newValue.defaultEndpoint {
+                chatEndpointDraft = preset
+                store.chatEndpoint = preset
+            }
+            apiKeyDraft = ""
+            apiKeySaved = store.apiKey?.isEmpty == false
+        }
+    }
+
+    private var apiKeyRow: some View {
+        LabeledContent("API Key") {
+            HStack(spacing: 8) {
+                SecureField("API Key", text: $apiKeyDraft, prompt: Text(apiKeySaved ? "Key saved (hidden)" : "Paste your API key"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(minWidth: 200)
+                Button("Save") {
+                    store.apiKey = apiKeyDraft
+                    apiKeySaved = !apiKeyDraft.isEmpty
+                    apiKeyDraft = ""
+                }
+                .disabled(apiKeyDraft.isEmpty)
+            }
         }
     }
 
@@ -106,6 +160,15 @@ struct AIModelSettingsSection: View {
             Label(reason, systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
                 .labelStyle(.titleAndIcon)
+        }
+    }
+
+    private var footerText: String {
+        switch provider {
+        case .oMLX:
+            "Cadence talks to oMLX, a local inference server you run yourself (like Obsidian) — it never launches or supervises it. No API key needed."
+        case .groq, .openAI, .custom:
+            "Bring your own key: chat requests go to \(provider.displayName)'s API using the key below, which is stored in the macOS Keychain, never in app preferences. Embeddings stay local regardless of this choice."
         }
     }
 }

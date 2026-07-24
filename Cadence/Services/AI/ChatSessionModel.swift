@@ -27,6 +27,13 @@
 //  chat completion call itself) is what produces a user-facing error turn — the two
 //  failure modes are handled separately on purpose, not folded into one catch-all.
 //
+//  SYSTEM PROMPT: assembled by `ChatSystemPromptBuilder` (general-knowledge-first,
+//  vault context is grounding rather than a hard gate — see that file's header for
+//  why) from three inputs: its own fixed sections, `vaultContext` (courses/deadlines/
+//  review queue, precomputed by the caller via `VaultContextBuilder` since it's cheap
+//  synchronous SwiftData-derived data — no need to route it through the async
+//  `retrieve` closure alongside note search), and the retrieved note chunks below.
+//
 
 import Foundation
 import Observation
@@ -58,24 +65,19 @@ final class ChatSessionModel {
     private(set) var turns: [ChatTurn] = []
     private(set) var isResponding = false
 
-    /// Keeps the model inside its read-only, notes-grounded scope regardless of what the
-    /// retrieved context does or doesn't contain — Tier 2's entire guardrail against the
-    /// model claiming to take actions it can't (there is no tool loop for it to invoke,
-    /// but it should still never claim to have changed anything).
-    private static let systemPreamble = """
-    You are Cadence's study assistant. Answer the user's question using ONLY the context \
-    below, drawn from their own notes and vault. If the context doesn't contain the \
-    answer, say so plainly rather than guessing. You cannot modify the user's files, \
-    schedule, or vault in any way — you only answer questions.
-    """
-
     /// Runs one turn: appends the user's message, retrieves grounding context, calls the
     /// chat model with that context plus the running conversation history, and appends
     /// the response (or a clear error turn) as the assistant's message. Empty/whitespace
     /// input is silently ignored (no turn appended).
+    ///
+    /// - Parameter vaultContext: the user's courses/deadlines/review-queue summary (see
+    ///   `VaultContextBuilder`), already formatted by the caller. Defaults to empty for
+    ///   call sites (tests) that don't care about it — production always passes the real
+    ///   summary.
     func send(
         _ text: String,
         chatClient: any ChatCompletionClient,
+        vaultContext: String = "",
         retrieve: (String) async throws -> [HybridSearchService.ResultGroup]
     ) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -91,7 +93,10 @@ final class ChatSessionModel {
 
         let contextMessage = ChatMessage(
             role: .system,
-            content: Self.systemPreamble + "\n\n" + Self.formatContext(citations)
+            content: ChatSystemPromptBuilder.build(
+                vaultContext: vaultContext,
+                noteContext: Self.formatContext(citations)
+            )
         )
         let history = turns.map { ChatMessage(role: $0.role, content: $0.content) }
         let messages = [contextMessage] + history
@@ -100,11 +105,21 @@ final class ChatSessionModel {
             let reply = try await chatClient.complete(messages: messages, temperature: nil)
             turns.append(ChatTurn(role: .assistant, content: reply, citations: citations))
         } catch {
-            turns.append(ChatTurn(
-                role: .assistant,
-                content: "Couldn't reach the assistant: \(error.localizedDescription)"
-            ))
+            turns.append(ChatTurn(role: .assistant, content: Self.errorMessage(for: error)))
         }
+    }
+
+    /// Rate limits get their own clear, specific wording (with a retry countdown when
+    /// the provider sent one) rather than being folded into the generic "couldn't
+    /// reach the assistant" phrasing — the request DID reach the provider, it was just
+    /// rejected, and the user needs to know when it's worth trying again.
+    private static func errorMessage(for error: Error) -> String {
+        if let clientError = error as? OpenAICompatibleChatClient.ClientError,
+           case .rateLimited = clientError
+        {
+            return clientError.errorDescription ?? "Rate limit reached. Try again shortly."
+        }
+        return "Couldn't reach the assistant: \(error.localizedDescription)"
     }
 
     /// Formats retrieved chunks as plain "From {title} ({heading}): {text}" lines

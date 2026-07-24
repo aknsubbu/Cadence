@@ -107,6 +107,7 @@ private struct RootPreview: View {
                 .environment(versionControl)
                 .environment(notesIndex)
                 .environment(AIAvailabilityManager())
+                .modelContainer(container)
         } else {
             Text("Preview container unavailable")
         }

@@ -4,9 +4,10 @@
 //
 //  AI features, Tier 2 (docs/ai-features-spec.md §1, §3.5). The seam between chat-
 //  needing features (sidebar chat now; deadline extraction, topic suggestions, and the
-//  Tier 3 tool loop later) and whatever actually talks to oMLX. Everything downstream
-//  codes against this protocol, never against `OMLXChatClient` directly, so features
-//  build and unit-test independently of the live HTTP adapter.
+//  Tier 3 tool loop later) and whatever actually talks to a chat provider — oMLX
+//  locally, or a BYOK cloud provider (Groq, OpenAI, custom). Everything downstream
+//  codes against this protocol, never against `OpenAICompatibleChatClient` directly, so
+//  features build and unit-test independently of the live HTTP adapter.
 //
 //  `Sendable`: implementations must be safe to call from off-main indexing/retrieval
 //  work as well as from `@MainActor` view models.

@@ -42,20 +42,30 @@ final class AIAvailabilityManager {
         }
     }
 
-    /// Checks whether oMLX is reachable at `store.chatEndpoint` right now. Always
-    /// completes into `.available` or `.unavailable(reason:)` — never throws, since
-    /// callers just read `state` afterward rather than handling an error.
+    /// Checks whether the currently-configured chat provider is reachable right now.
+    /// For BYOK cloud providers this also validates the API key (a bad/missing key
+    /// surfaces as an HTTP 401/403, reported the same as any other non-2xx status).
+    /// Always completes into `.available` or `.unavailable(reason:)` — never throws,
+    /// since callers just read `state` afterward rather than handling an error.
     func refresh(store: AIModelSettingsStore) async {
         state = .checking
 
-        guard let base = URL(string: store.chatEndpoint) else {
+        let config = store.currentChatConfig()
+        guard let base = URL(string: config.endpoint) else {
             state = .unavailable(reason: "Invalid endpoint URL")
+            return
+        }
+        if store.provider.requiresAPIKey, config.apiKey?.isEmpty ?? true {
+            state = .unavailable(reason: "No API key set")
             return
         }
 
         let modelsURL = base.appendingPathComponent("v1/models")
         var request = URLRequest(url: modelsURL)
         request.httpMethod = "GET"
+        if let apiKey = config.apiKey, !apiKey.isEmpty {
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
 
         do {
             let (_, response) = try await session.data(for: request)

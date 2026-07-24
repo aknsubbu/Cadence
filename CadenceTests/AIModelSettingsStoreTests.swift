@@ -18,14 +18,96 @@ struct AIModelSettingsStoreTests {
         return (defaults, { defaults.removePersistentDomain(forName: suiteName) })
     }
 
+    /// A store wired to both an isolated UserDefaults suite AND an isolated Keychain
+    /// service, so BYOK-touching tests never read/write the real app's settings or a
+    /// key the user actually entered.
+    private func makeIsolatedStore() throws -> (store: AIModelSettingsStore, cleanup: () -> Void) {
+        let (defaults, cleanupDefaults) = try makeDefaults()
+        let apiKeyStore = AIAPIKeyStore(service: "com.aknsubbu.Cadence.tests.\(UUID().uuidString)")
+        let store = AIModelSettingsStore(defaults: defaults, apiKeyStore: apiKeyStore)
+        return (store, {
+            cleanupDefaults()
+            for provider in AIProvider.allCases {
+                apiKeyStore.setAPIKey(nil, for: provider)
+            }
+        })
+    }
+
     @Test func defaultsMatchSpec() throws {
         let (defaults, cleanup) = try makeDefaults()
         defer { cleanup() }
         let store = AIModelSettingsStore(defaults: defaults)
 
+        #expect(store.provider == .oMLX)
         #expect(store.chatEndpoint == "http://127.0.0.1:9876")
         #expect(store.chatModel == "")
         #expect(store.embeddingModel == "")
+        #expect(store.apiKey == nil)
+    }
+
+    @Test func providerPersists() throws {
+        let (defaults, cleanup) = try makeDefaults()
+        defer { cleanup() }
+        let store = AIModelSettingsStore(defaults: defaults)
+
+        store.provider = .groq
+        #expect(AIModelSettingsStore(defaults: defaults).provider == .groq)
+    }
+
+    @Test func oMLXProviderNeverReadsOrWritesAnAPIKey() throws {
+        let (store, cleanup) = try makeIsolatedStore()
+        defer { cleanup() }
+
+        store.provider = .oMLX
+        store.apiKey = "should-be-ignored"
+        #expect(store.apiKey == nil)
+    }
+
+    @Test func cloudProviderAPIKeyRoundTripsThroughKeychain() throws {
+        let (store, cleanup) = try makeIsolatedStore()
+        defer { cleanup() }
+
+        store.provider = .groq
+        store.apiKey = "gsk_test"
+        #expect(store.apiKey == "gsk_test")
+    }
+
+    @Test func switchingProviderReadsThatProvidersOwnKey() throws {
+        let (store, cleanup) = try makeIsolatedStore()
+        defer { cleanup() }
+
+        store.provider = .groq
+        store.apiKey = "groq-key"
+        store.provider = .openAI
+        store.apiKey = "openai-key"
+
+        store.provider = .groq
+        #expect(store.apiKey == "groq-key")
+        store.provider = .openAI
+        #expect(store.apiKey == "openai-key")
+    }
+
+    @Test func currentChatConfigBundlesEndpointModelAndKey() throws {
+        let (store, cleanup) = try makeIsolatedStore()
+        defer { cleanup() }
+
+        store.provider = .groq
+        store.chatEndpoint = "https://api.groq.com/openai"
+        store.chatModel = "llama-3.1-8b-instant"
+        store.apiKey = "gsk_test"
+
+        let config = store.currentChatConfig()
+        #expect(config.endpoint == "https://api.groq.com/openai")
+        #expect(config.model == "llama-3.1-8b-instant")
+        #expect(config.apiKey == "gsk_test")
+    }
+
+    @Test func currentChatConfigHasNilKeyForOMLX() throws {
+        let (store, cleanup) = try makeIsolatedStore()
+        defer { cleanup() }
+
+        store.provider = .oMLX
+        #expect(store.currentChatConfig().apiKey == nil)
     }
 
     @Test func chatEndpointPersists() throws {

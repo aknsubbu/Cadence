@@ -12,10 +12,11 @@
 //
 //  Retrieval goes through `NotesIndexModel.hybridSearch` — the same hybrid retrieval
 //  the Search tab uses, fed into the prompt here instead of shown as results.
-//  Generation goes through a locally-constructed `OMLXChatClient`, read from
-//  `AIModelSettingsStore` each time — the chat client isn't environment-injected
-//  app-wide (see ChatCompletionClient.swift's header), so every consumer builds its
-//  own from the same UserDefaults-backed config, mirroring `AIModelSettingsSection`.
+//  Generation goes through a locally-constructed `OpenAICompatibleChatClient`, read
+//  from `AIModelSettingsStore` (provider + endpoint + model + BYOK API key) each time
+//  — the chat client isn't environment-injected app-wide (see ChatCompletionClient.
+//  swift's header), so every consumer builds its own from the same config, mirroring
+//  `AIModelSettingsSection`.
 //
 //  Gated on `AIAvailabilityManager.state == .unavailable` specifically, not "anything
 //  other than .available" — `.unknown`/`.checking` are normal transient states before
@@ -34,6 +35,10 @@ struct SidebarChatView: View {
     @Environment(NotesIndexModel.self) private var notesIndex
     @Environment(AIAvailabilityManager.self) private var availability
     @Environment(VaultManager.self) private var vaultManager
+
+    @Query(sort: \Course.code) private var courses: [Course]
+    @Query(sort: \Deadline.dueDate) private var deadlines: [Deadline]
+    @Query(sort: \Topic.nextReviewDate) private var topics: [Topic]
 
     @State private var session = ChatSessionModel()
     @State private var inputText = ""
@@ -68,13 +73,13 @@ struct SidebarChatView: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.largeTitle)
                 .foregroundStyle(.orange)
-            Text("oMLX isn't reachable")
+            Text("\(aiSettings.provider.displayName) isn't reachable")
                 .font(.headline)
             Text(reason)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Text("Configure the chat endpoint and model in Settings \u{2192} AI (oMLX), then check again.")
+            Text("Configure the chat provider, endpoint, and (if needed) API key in Settings \u{2192} AI, then check again.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -140,7 +145,7 @@ struct SidebarChatView: View {
 
         case .assistant:
             VStack(alignment: .leading, spacing: 6) {
-                Text(turn.content)
+                MarkdownContentView(markdown: turn.content)
                     .textSelection(.enabled)
                 if !turn.citations.isEmpty {
                     citationChips(turn.citations)
@@ -194,12 +199,24 @@ struct SidebarChatView: View {
 
     private func sendCurrentInput() {
         let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chatConfig = aiSettings.currentChatConfig()
         guard !text.isEmpty, !session.isResponding,
-              let chatClient = try? OMLXChatClient(endpoint: aiSettings.chatEndpoint, model: aiSettings.chatModel)
+              let chatClient = try? OpenAICompatibleChatClient(
+                  endpoint: chatConfig.endpoint,
+                  model: chatConfig.model,
+                  apiKey: chatConfig.apiKey
+              )
         else { return }
         inputText = ""
+        let vaultContext = VaultContextBuilder.summary(
+            courses: courses.map { VaultContextBuilder.CourseInfo(code: $0.code, name: $0.name, instructor: $0.defaultInstructor) },
+            sessions: UpcomingSession.all(from: courses),
+            deadlines: deadlines.map(DeadlineSnapshot.init),
+            topics: topics.map(ReviewTopicSnapshot.init),
+            now: .now
+        )
         Task {
-            await session.send(text, chatClient: chatClient) { query in
+            await session.send(text, chatClient: chatClient, vaultContext: vaultContext) { query in
                 try await notesIndex.hybridSearch(query: query, filters: .init())
             }
         }
@@ -238,6 +255,7 @@ private struct SidebarChatPreview: View {
                 .environment(vault)
                 .environment(availability)
                 .environment(notesIndex)
+                .modelContainer(container)
         } else {
             Text("Preview container unavailable")
         }

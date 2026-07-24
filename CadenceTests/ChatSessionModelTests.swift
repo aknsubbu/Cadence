@@ -78,6 +78,28 @@ struct ChatSessionModelTests {
         #expect(session.turns.last?.content.contains("Couldn't reach the assistant") == true)
     }
 
+    @Test func rateLimitErrorSurfacesRetryAfterSecondsInsteadOfGenericMessage() async {
+        let session = ChatSessionModel()
+        let client = RateLimitedChatCompletionClient(retryAfterSeconds: 12)
+
+        await session.send("question", chatClient: client) { _ in [] }
+
+        let message = session.turns.last?.content
+        #expect(message?.contains("Rate limit reached") == true)
+        #expect(message?.contains("12 seconds") == true)
+        // Distinct from the generic path — the request DID reach the provider.
+        #expect(message?.contains("Couldn't reach the assistant") == false)
+    }
+
+    @Test func rateLimitErrorWithNoRetryAfterHeaderStillReadsClearly() async {
+        let session = ChatSessionModel()
+        let client = RateLimitedChatCompletionClient(retryAfterSeconds: nil)
+
+        await session.send("question", chatClient: client) { _ in [] }
+
+        #expect(session.turns.last?.content == "Rate limit reached. Try again shortly.")
+    }
+
     @Test func isRespondingTogglesAroundSend() async {
         let session = ChatSessionModel()
         let client = FakeChatCompletionClient(responses: ["answer"])
@@ -137,6 +159,32 @@ struct ChatSessionModelTests {
         let formatted = ChatSessionModel.formatContext([])
         #expect(formatted.contains("No matching notes"))
     }
+
+    @Test func vaultContextFlowsIntoTheSystemMessageSentToTheChatClient() async throws {
+        let session = ChatSessionModel()
+        let client = FakeChatCompletionClient(responses: ["answer"])
+
+        await session.send(
+            "what's due this week?",
+            chatClient: client,
+            vaultContext: "Deadlines:\n- CS101: Problem Set 3 — due 2026-07-25"
+        ) { _ in [] }
+
+        let systemMessage = try #require(client.receivedCalls.first?.messages.first { $0.role == .system })
+        #expect(systemMessage.content.contains("Deadlines:\n- CS101: Problem Set 3 — due 2026-07-25"))
+    }
+
+    @Test func defaultVaultContextIsEmptyStringWhenCallerDoesNotSupplyOne() async throws {
+        let session = ChatSessionModel()
+        let client = FakeChatCompletionClient(responses: ["answer"])
+
+        await session.send("question", chatClient: client) { _ in [] }
+
+        let content = try #require(client.receivedCalls.first?.messages.first { $0.role == .system }).content
+        let afterHeader = try #require(content.range(of: "## The user's courses, deadlines, and review queue\n")).upperBound
+        let beforeNextHeader = try #require(content.range(of: "## Notes relevant to this question")).lowerBound
+        #expect(content[afterHeader ..< beforeNextHeader].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
 }
 
 /// A `ChatCompletionClient` that always throws, for exercising the generation-failure
@@ -150,5 +198,16 @@ private struct ThrowingChatCompletionClient: ChatCompletionClient {
 
     func complete(messages _: [ChatMessage], temperature _: Double?) async throws -> String {
         throw SimulatedFailure()
+    }
+}
+
+/// A `ChatCompletionClient` that always throws the real rate-limit error type, so
+/// `ChatSessionModel`'s special-cased message formatting is exercised against the
+/// actual error `OpenAICompatibleChatClient` throws, not a stand-in.
+private struct RateLimitedChatCompletionClient: ChatCompletionClient {
+    let retryAfterSeconds: Double?
+
+    func complete(messages _: [ChatMessage], temperature _: Double?) async throws -> String {
+        throw OpenAICompatibleChatClient.ClientError.rateLimited(retryAfterSeconds: retryAfterSeconds)
     }
 }
