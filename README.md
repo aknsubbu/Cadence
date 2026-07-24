@@ -1,0 +1,138 @@
+# Cadence
+
+A native macOS study/schedule dashboard layered on top of plain markdown files. Cadence indexes a folder of course notes, resources, and metadata — it never owns your data. Everything the app knows can be read, edited, or reconstructed with nothing more than a text editor and `git`.
+
+Built with SwiftUI + SwiftData, targeting macOS 14+.
+
+## Philosophy
+
+> Plain files are the source of truth. The app's SwiftData store is a cache/index, always rebuildable from the files on disk.
+
+Concretely:
+
+- **Notes are edited in [Obsidian](https://obsidian.md), not in Cadence.** The app never builds its own markdown editor — it indexes your vault and deep-links back into Obsidian via `obsidian://` URIs.
+- **User-authored state round-trips to disk.** Courses, deadlines, and review topics are written to `course.yaml` / `deadlines.json` / `topics.json` inside each course folder on every commit pass — not just kept in the database. See [`docs/on-disk-format.md`](docs/on-disk-format.md) for the exact formats.
+- **File-derived data is a disposable cache.** `NoteIndex` and `ResourceItem` (SwiftData) and the FTS5/vector index (GRDB/SQLite) are never a system of record — they're rebuilt from the vault at will and are deliberately excluded from CloudKit sync.
+- **Version history is free.** The vault is a git repo; every meaningful change is auto-committed locally, with optional periodic or manual push to a remote. No force-push, ever, anywhere.
+
+## Features
+
+| Area | What it does |
+|---|---|
+| **Today** | Landing screen — today's classes, deadlines due/overdue, reviews due. |
+| **Schedule** | Mon–Fri weekly grid of course sessions, "next class in Xh Ym" live countdown, tap-to-detail, one-time `.ics` drag-and-drop import, full manual CRUD. |
+| **Deadlines** | Add/edit/complete assignments and exams per course; sorted list + month-calendar view; countdown text; overdue flagging. Every deadline syncs to a dedicated macOS Calendar via EventKit. |
+| **Resources** | Per-course file shelf backed by each course's `Resources/` folder — two-way sync via an FSEvents watcher, so dropping a file in Finder or the app shelf shows up either way. Quick Look preview. |
+| **Notes & Search** | FTS5 full-text search over your Obsidian vault, note list grouped by course, headings/metadata/backlinks pane, "Open in Obsidian" deep links. |
+| **AI Search** | A second, hybrid (keyword + vector) search tab with course/tag/type/date filters, built on the same chunk index as the sidebar chat. |
+| **Review** | Spaced-repetition queue (SM-2) over `Topic`s that point at (never duplicate) a note; Again/Hard/Good/Easy grading; deep-links into the source note. |
+| **Analytics** | Per-course breakdown — topics logged, reviews completed, deadlines hit/late/missed/pending. Plain counts, not gamified. |
+| **AI Chat** | A toggleable sidebar panel, read-only Q&A grounded in your vault (RAG) plus your schedule/deadlines/review queue — no tool-calling, no writes. |
+| **Menu Bar** | `MenuBarExtra` glance: next class + due-today count, no need to open the app. |
+| **Notifications** | Local alert before each class; a daily digest of what's due. Off by default, no permission prompt until you opt in. |
+| **Version Control** | Debounced local auto-commit on every change; configurable periodic auto-push; manual "Push Now"; git-init offer; actionable error surfacing. Credentials are never touched by the app — it relies entirely on your existing git/SSH setup. |
+| **iCloud** *(not yet enabled)* | The SwiftData store is already split into a CloudKit-eligible model group (courses/deadlines/review progress) vs. a local-only cache, so basic CloudKit sync is a config flip away — but `cloudKitDatabase` isn't set on the container yet and there's no iCloud entitlement in the project, so nothing syncs today. |
+
+The app ships **empty** — no seeded school/course data anywhere. Everything is populated by the user, either via `.ics` import or manual entry.
+
+## AI layer
+
+Cadence's AI features are a hybrid, fully-local-by-default architecture — see [`docs/ai-features-spec.md`](docs/ai-features-spec.md) for the full design:
+
+- **Embeddings** run in-process via `mlx-swift-lm` (Apple MLX) — every note save is chunked, tagged, and embedded on-device, no network hop.
+- **Chat** is BYOK/BYOM: point it at a local oMLX server (an external inference app, not launched or supervised by Cadence — no API key, nothing leaves your Mac) or a cloud OpenAI-compatible provider (Groq, OpenAI, or a custom endpoint) using your own API key, stored in the Keychain — never in a plaintext preference file.
+- **Retrieval** is hybrid: SQL pre-filter (course/tag/type/date) → FTS5 keyword match + `sqlite-vec` cosine similarity → reciprocal-rank-fusion merge, grouped by source file.
+- **Everything the AI can do today is read-only.** The current sidebar chat and Search tab only read from the index; there is no tool-calling loop and no path for the model to write to the vault. That "propose → review → commit" write-safety layer (§5 of the AI spec) is future work.
+- The MLX embedding path requires **Apple Silicon**.
+
+## Project structure
+
+```
+Cadence/
+  App/            Entry point, SwiftData container, sidebar shell (CadenceApp, RootView, PersistenceController)
+  Models/         SwiftData models — Course, Deadline, Topic, NoteIndex, ResourceItem — plus value types (SessionBlock, SessionType, Weekday)
+  Services/       Business logic: vault/git, indexing, calendar sync, notifications, SM-2, analytics, export
+    AI/           Chat client, embedder, chunking/tagging, hybrid retrieval, RAG prompt building
+  Views/          One folder per sidebar section (Today, Schedule, Deadlines, Resources, Notes, Search, Review, Analytics, Settings), plus Chat and shared Components
+  Support/        Theme.swift — the dark-mode color/spacing palette
+CadenceTests/     Swift Testing unit tests (46 files) — mirrors Services/Models, pure logic only
+docs/             Feature spec, AI spec, on-disk file-format spec (see below)
+design/           A standalone design-token system (Modernist) that informed Theme.swift's palette by hand — not wired into the app at build time
+```
+
+### Architecture layers
+
+1. **UI** — SwiftUI views, one per sidebar section, reading live SwiftData `@Query` results.
+2. **File** — reads/writes under the vault root; drag-and-drop handlers for the Resource Shelf.
+3. **Watch** — `VaultFSEventsWatcher` (FSEvents) detects external changes (Obsidian saves, Finder drops) and triggers re-index/re-commit.
+4. **Index** — `swift-markdown` + Yams parse notes into `NoteIndex` rows and a GRDB FTS5 table; the AI chunk/embedding pipeline rides the same watcher.
+5. **Version** — `GitService` shells out to the system `git` binary; `CommitCoordinator` debounces every reported change into one export-then-commit pass; `VersionControlModel` drives periodic/manual push.
+6. **Sync** — designed for CloudKit, scoped to the user-authored model group only (`Course`/`Deadline`/`Topic`), never the file-derived cache — but not yet switched on (see "Known gaps").
+7. **External Link** — `NSWorkspace.shared.open()` into `obsidian://` deep links.
+8. **AI** — model provider (chat + embeddings), indexing hooks, hybrid retrieval, and (Tier 3, not yet built) a tool loop with a write-safety gate.
+
+Two SwiftData `ModelConfiguration`s back one container: a CloudKit-eligible group (`Course`, `Deadline`, `Topic`) and a local-only, always-rebuilt-from-disk group (`NoteIndex`, `ResourceItem`). Cross-group joins are loose string keys (`courseCode`, `filePath`), never `@Relationship` — SwiftData relationships can't cross a configuration boundary.
+
+## Tech stack
+
+| Layer | Choice |
+|---|---|
+| UI | SwiftUI, macOS 14+ |
+| Local data / index | SwiftData (two-configuration container, one CloudKit-eligible) |
+| Full-text + vector search | [GRDB](https://github.com/groue/GRDB.swift) (SQLite FTS5) + [sqlite-vec](https://github.com/asg017/sqlite-vec) |
+| Markdown parsing | [swift-markdown](https://github.com/apple/swift-markdown) |
+| YAML (frontmatter, `course.yaml`) | [Yams](https://github.com/jpsim/Yams) |
+| Note editing | Obsidian (external app) — Cadence indexes and deep-links, never edits |
+| Version history | System `git` binary via `Process` |
+| Notifications | `UserNotifications` |
+| Menu bar | `MenuBarExtra` |
+| Calendar sync | `EventKit` |
+| AI embeddings | [mlx-swift-lm](https://github.com/ml-explore/mlx-swift-lm) (in-process, Apple Silicon) |
+| AI chat | oMLX or any OpenAI-compatible endpoint, via `URLSession` |
+
+## Building
+
+This is a plain `.xcodeproj` — no Swift Package Manager manifest at the root, no `swift build`/`swift test`.
+
+```
+open Cadence.xcodeproj
+```
+
+Then ⌘B to build, ⌘R to run, ⌘U to run the `CadenceTests` unit test target.
+
+`xcodebuild` requires a full Xcode install selected via `xcode-select`:
+
+```
+sudo xcode-select -s /Applications/Xcode.app
+xcodebuild -list -project Cadence.xcodeproj
+```
+
+Dependencies (GRDB, swift-markdown, Yams, mlx-swift-lm and its transitive graph) resolve automatically via Swift Package Manager the first time Xcode opens the project. **The MLX-backed embedding pipeline requires Apple Silicon** — Intel-Mac build/run behavior is untested.
+
+On first launch, Cadence prompts you to choose a vault folder (or create one) — there is no default path, no seeded school data. The app runs **unsandboxed** by deliberate design (see `VaultManager.swift`), which is what lets the git shell-out and free-form vault file access work without security-scoped bookmark ceremony.
+
+### Code style
+
+SwiftFormat runs automatically on every Swift file edit via a Claude Code `PostToolUse` hook (`.claude/settings.json`) — there's nothing to run manually. Conventions (no force-unwraps outside tests, `async/await` over completion handlers, no hardcoded school-specific data) are documented in [`CLAUDE.md`](CLAUDE.md).
+
+## Testing
+
+46 Swift Testing files under `CadenceTests/`, run via ⌘U. Coverage is deliberately concentrated on **pure, `nonisolated`, injectable-clock logic** — SM-2 scheduling math, ICS parsing, note/resource reconciliation, deadline/review queue math, commit-message building, hybrid search — the pieces most likely to hide subtle bugs and the easiest to test without standing up a live vault, EventKit permission, or a `ModelContainer`.
+
+Not covered by unit tests (by design, not oversight): the SwiftData model definitions themselves, and the thin `@MainActor`/`@Observable` orchestrators that wrap a system framework directly (`CalendarSyncManager`, `NotificationManager`, `VaultFSEventsWatcher`, `VersionControlModel`, `NotesIndexModel`) — these are manual-verification-only, with their actual decision logic split out into a pure, tested sibling file (e.g. `DeadlineCalendarSync.swift` for `CalendarSyncManager`, `ClassNotificationPlanner.swift`/`DigestContentBuilder.swift` for `NotificationManager`).
+
+## Documentation
+
+- [`CLAUDE.md`](CLAUDE.md) — instructions and conventions for AI-assisted development on this repo (also a good orientation doc for a new human contributor).
+- [`docs/cadence-tracker-spec.md`](docs/cadence-tracker-spec.md) — the original v1 feature spec and sprint-by-sprint build plan. Note: the doc's internal copy still says "Courant Tracker" in places — the app was renamed to **Cadence** after this was written; treat Cadence as canonical.
+- [`docs/ai-features-spec.md`](docs/ai-features-spec.md) — the AI/RAG feature spec (chunking, hybrid search, chat, and the Tier 3 write-safety design not yet built).
+- [`docs/on-disk-format.md`](docs/on-disk-format.md) — the exact, frozen file formats (`course.yaml`, `deadlines.json`, `topics.json`, `reviews.jsonl`) that make "plain files are the source of truth" real, including which write/read directions currently exist.
+- [`design/readme.md`](design/readme.md) — the standalone "Modernist" design-token system that `Support/Theme.swift`'s dark palette was hand-derived from (not consumed at build time).
+
+## Known gaps
+
+- **CloudKit sync isn't enabled.** The model layer is split for it (see "Sync" above) but `PersistenceController` never sets `cloudKitDatabase`, and there's no iCloud entitlement in the project — this is the one piece of spec §3.11/§8 Sprint 8 that's modeled but not switched on.
+- **Import-back of exported files isn't built yet.** `course.yaml`, `deadlines.json`, and `topics.json` are written on every commit, but reading them back into SwiftData (e.g. to rebuild the store from a fresh clone of the vault) is still future work — see the "Reader still deferred" notes in `docs/on-disk-format.md`.
+- **AI features are read-only.** No tool-calling loop, no `propose_*` writes, no deadline extraction from syllabi, no note→topic suggestions yet — all Tier 3 in the AI spec.
+- **No periodic `.ics` re-sync, no CLI companion, no command palette** — all Tier 2/3 items in the main spec, not yet built.
+- **Two separate git repos, never to be confused:** this dev repo (the app's own source) and the user's vault repo (a completely separate, user-configured folder the *app* manages at runtime). See `CLAUDE.md` for the full rule.
