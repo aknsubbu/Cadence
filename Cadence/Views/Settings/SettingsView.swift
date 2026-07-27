@@ -35,6 +35,8 @@ struct SettingsView: View {
             VersionControlSettingsSection()
 
             AIModelSettingsSection()
+
+            WebResearchSettingsSection()
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")

@@ -21,12 +21,13 @@ import Foundation
 
 final nonisolated class AIModelSettingsStore: @unchecked Sendable {
     /// Everything a chat client needs to make a call: the resolved endpoint/model from
-    /// this store, plus the API key from `AIAPIKeyStore` (`nil` for providers that
-    /// don't need one, e.g. oMLX).
+    /// this store, plus the ordered API keys from `AIAPIKeyStore` (empty for providers
+    /// that don't need one, e.g. oMLX). Order is priority order for rate-limit failover
+    /// (see `RotatingAPIKeyChatClient`) — the first entry is tried first.
     struct ChatConfig: Sendable {
         let endpoint: String
         let model: String
-        let apiKey: String?
+        let apiKeys: [String]
     }
 
     private let defaults: UserDefaults
@@ -76,16 +77,36 @@ final nonisolated class AIModelSettingsStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: embeddingModelKey) }
     }
 
-    /// The API key for the currently-selected provider, or `nil` if that provider
-    /// doesn't need one (oMLX) or none has been entered yet.
-    var apiKey: String? {
-        get { provider.requiresAPIKey ? apiKeyStore.apiKey(for: provider) : nil }
-        set { apiKeyStore.setAPIKey(newValue, for: provider) }
+    /// The ordered list of API keys for the currently-selected provider — empty if that
+    /// provider doesn't need one (oMLX) or none has been entered yet. Order is priority
+    /// order: `RotatingAPIKeyChatClient` tries keys front-to-back, failing over to the
+    /// next entry only when the current one comes back rate-limited.
+    ///
+    /// Stored as one JSON-encoded blob through the SAME `AIAPIKeyStore.apiKey(for:)`/
+    /// `setAPIKey(_:for:)` this file always used for a single key — `AIAPIKeyStore`'s
+    /// Keychain payload is opaque `Data`, so widening what gets serialized into it is a
+    /// drop-in change, not a Keychain schema change. Malformed/legacy (pre-array, plain
+    /// string) stored data decodes to an empty list rather than crashing.
+    var apiKeys: [String] {
+        get {
+            guard provider.requiresAPIKey,
+                  let json = apiKeyStore.apiKey(for: provider.rawValue),
+                  let data = json.data(using: .utf8),
+                  let keys = try? JSONDecoder().decode([String].self, from: data)
+            else { return [] }
+            return keys
+        }
+        set {
+            guard let data = try? JSONEncoder().encode(newValue),
+                  let json = String(data: data, encoding: .utf8)
+            else { return }
+            apiKeyStore.setAPIKey(json, for: provider.rawValue)
+        }
     }
 
-    /// Bundles endpoint/model/key for the current provider into one value, so callers
+    /// Bundles endpoint/model/keys for the current provider into one value, so callers
     /// constructing a chat client don't need to know about `AIAPIKeyStore` separately.
     func currentChatConfig() -> ChatConfig {
-        ChatConfig(endpoint: chatEndpoint, model: chatModel, apiKey: apiKey)
+        ChatConfig(endpoint: chatEndpoint, model: chatModel, apiKeys: apiKeys)
     }
 }

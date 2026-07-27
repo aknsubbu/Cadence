@@ -84,7 +84,7 @@ struct InferredTagEnricherTests {
 /// A chat client that always throws — for the silent-degradation test.
 private struct ThrowingChatClient: ChatCompletionClient {
     struct Boom: Error {}
-    func complete(messages _: [ChatMessage], temperature _: Double?) async throws -> String {
+    func complete(messages _: [ChatMessage], tools _: [ToolSpec], temperature _: Double?) async throws -> ChatCompletionOutcome {
         throw Boom()
     }
 }

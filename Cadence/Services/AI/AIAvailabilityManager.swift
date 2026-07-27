@@ -55,15 +55,19 @@ final class AIAvailabilityManager {
             state = .unavailable(reason: "Invalid endpoint URL")
             return
         }
-        if store.provider.requiresAPIKey, config.apiKey?.isEmpty ?? true {
+        if store.provider.requiresAPIKey, config.apiKeys.isEmpty {
             state = .unavailable(reason: "No API key set")
             return
         }
 
+        // Health check only needs to confirm the provider is reachable and SOME key
+        // works — it probes with the first configured key, not full rotation; a bad
+        // first key surfaces as an HTTP 401/403 here same as before, which is accurate
+        // (the rotating client itself is what falls back to other keys during real use).
         let modelsURL = base.appendingPathComponent("v1/models")
         var request = URLRequest(url: modelsURL)
         request.httpMethod = "GET"
-        if let apiKey = config.apiKey, !apiKey.isEmpty {
+        if let apiKey = config.apiKeys.first, !apiKey.isEmpty {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         }
 

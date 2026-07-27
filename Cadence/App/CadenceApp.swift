@@ -62,18 +62,21 @@ struct CadenceApp: App {
             publisher: publisher
         )
         // AI features (§3.1, §3.5): real chat client + in-process embedder. Chat is
-        // BYOK — the configured provider (oMLX locally, or Groq/OpenAI/custom via an
-        // API key in Keychain) and its resolved endpoint/model/key all come from the
-        // same UserDefaults-backed settings a user configures in Settings > AI. A
+        // BYOK — the configured provider (oMLX locally, or Groq/OpenAI/custom via one or
+        // more API keys in Keychain) and its resolved endpoint/model/keys all come from
+        // the same UserDefaults-backed settings a user configures in Settings > AI.
+        // `RotatingAPIKeyChatClient` fails over across multiple configured keys on rate
+        // limit (empty/one key behaves exactly like the plain client always did). A
         // bad/empty endpoint just means no chat client (`try?`) — the inferred-tag
         // fallback and sidebar chat degrade to unavailable rather than crashing
         // launch; embedding always stays local/MLX regardless of chat provider.
         let aiSettings = AIModelSettingsStore()
         let chatConfig = aiSettings.currentChatConfig()
-        let chatClient = try? OpenAICompatibleChatClient(
+        let chatClient = try? RotatingAPIKeyChatClient(
             endpoint: chatConfig.endpoint,
             model: chatConfig.model,
-            apiKey: chatConfig.apiKey
+            provider: aiSettings.provider,
+            apiKeys: chatConfig.apiKeys
         )
         let embedder = MLXTextEmbedder(
             modelId: aiSettings.embeddingModel,

@@ -40,11 +40,11 @@ struct PersistenceControllerTests {
         #expect(container.configurations.count == 2)
     }
 
-    @Test func schemaCoversAllFiveModels() throws {
+    @Test func schemaCoversAllSixModels() throws {
         let container = try PersistenceController.makeContainer(inMemory: true)
 
         let entityNames = Set(container.schema.entities.map(\.name))
-        let expected: Set = ["Course", "Deadline", "Topic", "NoteIndex", "ResourceItem"]
+        let expected: Set = ["Course", "Deadline", "Topic", "NoteIndex", "ResourceItem", "PendingWrite"]
         #expect(entityNames == expected)
     }
 
@@ -64,6 +64,20 @@ struct PersistenceControllerTests {
         #expect(courses.first?.code == "FundAlgo")
         #expect(deadlines.count == 1)
         #expect(topics.count == 1)
+    }
+
+    @Test func pendingWriteRidesTheLocalOnlyGroupNotUserState() throws {
+        let container = try makeIsolatedContainer()
+        let context = ModelContext(container)
+
+        // PendingWrite is per-device scratch state (spec §5/§6) — it must live in the
+        // local-only index configuration, not the CloudKit-eligible user-state group.
+        context.insert(PendingWrite(kind: .addDeadline, payloadJSON: "{}", summary: "Add deadline: PS3"))
+        try context.save()
+
+        let drafts = try context.fetch(FetchDescriptor<PendingWrite>())
+        #expect(drafts.count == 1)
+        #expect(try context.fetch(FetchDescriptor<Course>()).isEmpty)
     }
 
     @Test func fileDerivedGroupRoundTripsIndependently() throws {

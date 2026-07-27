@@ -2,17 +2,26 @@
 //  AIModelSettingsSection.swift
 //  Cadence
 //
-//  AI features, Tier 2 (docs/ai-features-spec.md §1, §8.1). Settings UI for the chat
-//  connection: a provider picker (oMLX / Groq / OpenAI / Custom — see `AIProvider`),
-//  endpoint URL, chat/embedding model names, a BYOK API key field (shown only for
-//  providers that need one), and a live "is it running" status row — mirrors
-//  ObsidianSettingsSection's exact pattern (own store instance, `@State private var
-//  draft` fields seeded via `.onAppear`, written back via `.onChange(of:)`).
+//  AI features, Tier 2/3 (docs/ai-features-spec.md §1, §8.1; multi-key BYOK rate-limit
+//  failover). Settings UI for the chat connection: a provider picker (oMLX / Groq /
+//  OpenAI / Custom — see `AIProvider`), endpoint URL, chat/embedding model names, an
+//  ORDERED LIST of BYOK API keys (shown only for providers that need one), and a live
+//  "is it running" status row — mirrors ObsidianSettingsSection's exact pattern (own
+//  store instance, `@State private var draft` fields seeded via `.onAppear`, written
+//  back via `.onChange(of:)`).
 //
-//  The API key draft is intentionally NOT written back on every keystroke like the
-//  other fields — it's only persisted (to Keychain, via `AIModelSettingsStore.apiKey`)
-//  when the field loses focus or the user hits "Save Key", so a key isn't written to
-//  Keychain character-by-character while still being typed.
+//  API KEYS ARE A LIST, NOT A SINGLE FIELD: `AIModelSettingsStore.apiKeys` holds keys in
+//  PRIORITY order — `RotatingAPIKeyChatClient` tries them front-to-back, failing over to
+//  the next one only when the current one comes back rate-limited. This is a deliberate,
+//  documented departure from the single-key field's old "never read back into the UI"
+//  convention: managing a list means knowing what's IN it to reorder/delete the right
+//  entry, so `apiKeysDraft` IS seeded from the store on `.onAppear`. The full key is
+//  still never rendered in an editable/copyable field though — each row shows only a
+//  masked `••••<last 4 chars>` hint, just enough to tell rows apart. There's no
+//  drag-to-reorder precedent anywhere in this app (Settings is `Form`/`Section`, not
+//  `List`), so reordering uses plain up/down buttons, matching `CourseEditorView`'s
+//  add/remove-row convention (trailing trash button + a bottom "Add" control) rather
+//  than introducing a new list-editing pattern for one field.
 //
 //  INTEGRATION NOTE: this view reads `AIAvailabilityManager` via
 //  `@Environment(AIAvailabilityManager.self)`. It is NOT wired into
@@ -32,8 +41,8 @@ struct AIModelSettingsSection: View {
     @State private var chatEndpointDraft: String = ""
     @State private var chatModelDraft: String = ""
     @State private var embeddingModelDraft: String = ""
-    @State private var apiKeyDraft: String = ""
-    @State private var apiKeySaved = false
+    @State private var apiKeysDraft: [String] = []
+    @State private var newKeyDraft: String = ""
 
     var body: some View {
         Section {
@@ -52,7 +61,7 @@ struct AIModelSettingsSection: View {
             }
 
             if provider.requiresAPIKey {
-                apiKeyRow
+                apiKeysSection
             }
 
             LabeledContent("Chat Model") {
@@ -90,7 +99,7 @@ struct AIModelSettingsSection: View {
             chatEndpointDraft = store.chatEndpoint
             chatModelDraft = store.chatModel
             embeddingModelDraft = store.embeddingModel
-            apiKeySaved = store.apiKey?.isEmpty == false
+            apiKeysDraft = store.apiKeys
         }
     }
 
@@ -108,26 +117,94 @@ struct AIModelSettingsSection: View {
                 chatEndpointDraft = preset
                 store.chatEndpoint = preset
             }
-            apiKeyDraft = ""
-            apiKeySaved = store.apiKey?.isEmpty == false
+            newKeyDraft = ""
+            // Switching providers means switching which key LIST is in view entirely —
+            // reload from the new provider's own keys rather than carrying the old
+            // provider's rows over.
+            apiKeysDraft = store.apiKeys
         }
     }
 
-    private var apiKeyRow: some View {
-        LabeledContent("API Key") {
+    /// The ordered key list: one masked row per key (up/down reorder + delete), plus an
+    /// add-a-key field at the bottom. Every mutation commits to `store.apiKeys`
+    /// immediately — list edits are already one explicit user action each (tap, not a
+    /// keystroke), so unlike free-text fields there's no separate Save step to wait for.
+    private var apiKeysSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("API Keys")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
+            ForEach(apiKeysDraft.indices, id: \.self) { index in
+                apiKeyRow(at: index)
+            }
+
             HStack(spacing: 8) {
-                SecureField("API Key", text: $apiKeyDraft, prompt: Text(apiKeySaved ? "Key saved (hidden)" : "Paste your API key"))
+                SecureField("API Key", text: $newKeyDraft, prompt: Text("Paste a new API key"))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .frame(minWidth: 200)
-                Button("Save") {
-                    store.apiKey = apiKeyDraft
-                    apiKeySaved = !apiKeyDraft.isEmpty
-                    apiKeyDraft = ""
+                Button {
+                    addKey()
+                } label: {
+                    Label("Add", systemImage: "plus.circle")
                 }
-                .disabled(apiKeyDraft.isEmpty)
+                .disabled(newKeyDraft.isEmpty)
             }
         }
+    }
+
+    private func apiKeyRow(at index: Int) -> some View {
+        HStack(spacing: 8) {
+            Text("Key \(index + 1) — \(maskedHint(for: apiKeysDraft[index]))")
+                .font(.system(.body, design: .monospaced))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Button {
+                moveKey(at: index, offsetBy: -1)
+            } label: {
+                Image(systemName: "chevron.up")
+            }
+            .buttonStyle(.plain)
+            .disabled(index == 0)
+            Button {
+                moveKey(at: index, offsetBy: 1)
+            } label: {
+                Image(systemName: "chevron.down")
+            }
+            .buttonStyle(.plain)
+            .disabled(index == apiKeysDraft.count - 1)
+            Button(role: .destructive) {
+                removeKey(at: index)
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// Never the full key — just enough to tell rows apart when reordering/deleting.
+    private func maskedHint(for key: String) -> String {
+        let suffix = key.suffix(4)
+        return key.count > 4 ? "••••\(suffix)" : String(repeating: "•", count: key.count)
+    }
+
+    private func addKey() {
+        apiKeysDraft.append(newKeyDraft)
+        newKeyDraft = ""
+        store.apiKeys = apiKeysDraft
+    }
+
+    private func removeKey(at index: Int) {
+        apiKeysDraft.remove(at: index)
+        store.apiKeys = apiKeysDraft
+    }
+
+    private func moveKey(at index: Int, offsetBy offset: Int) {
+        let target = index + offset
+        guard apiKeysDraft.indices.contains(target) else { return }
+        apiKeysDraft.swapAt(index, target)
+        store.apiKeys = apiKeysDraft
     }
 
     private var statusRow: some View {
@@ -168,7 +245,7 @@ struct AIModelSettingsSection: View {
         case .oMLX:
             "Cadence talks to oMLX, a local inference server you run yourself (like Obsidian) — it never launches or supervises it. No API key needed."
         case .groq, .openAI, .custom:
-            "Bring your own key: chat requests go to \(provider.displayName)'s API using the key below, which is stored in the macOS Keychain, never in app preferences. Embeddings stay local regardless of this choice."
+            "Bring your own key: chat requests go to \(provider.displayName)'s API using the keys below, stored in the macOS Keychain, never in app preferences. Add more than one to fail over automatically when the current one gets rate-limited — they're tried in the order listed. Embeddings stay local regardless of this choice."
         }
     }
 }

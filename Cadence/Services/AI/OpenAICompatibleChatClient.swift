@@ -80,8 +80,12 @@ struct OpenAICompatibleChatClient: ChatCompletionClient {
         self.init(endpoint: url, model: model, apiKey: apiKey, session: session)
     }
 
-    func complete(messages: [ChatMessage], temperature: Double?) async throws -> String {
-        let body = Self.makeRequestBody(model: model, messages: messages, temperature: temperature)
+    func complete(
+        messages: [ChatMessage],
+        tools: [ToolSpec],
+        temperature: Double?
+    ) async throws -> ChatCompletionOutcome {
+        let body = Self.makeRequestBody(model: model, messages: messages, tools: tools, temperature: temperature)
         let payload = try JSONSerialization.data(withJSONObject: body)
 
         var request = URLRequest(url: endpoint.appendingPathComponent("v1/chat/completions"))
@@ -105,7 +109,7 @@ struct OpenAICompatibleChatClient: ChatCompletionClient {
             throw ClientError.httpError(status: http.statusCode, body: bodyText)
         }
 
-        return try Self.extractContent(from: data)
+        return try Self.extractOutcome(from: data)
     }
 
     /// Parses the `Retry-After` header (case-insensitive lookup, per HTTP semantics —
@@ -118,42 +122,114 @@ struct OpenAICompatibleChatClient: ChatCompletionClient {
         return Double(value.trimmingCharacters(in: .whitespaces))
     }
 
-    /// The OpenAI chat-completions request shape. Kept isolated so the Tier 3 tool loop
-    /// can extend it with `tools`/`tool_choice` without touching `complete`'s networking.
+    /// The OpenAI chat-completions request shape. `tools`/`tool_choice` are added only
+    /// when `tools` is non-empty, so plain Q&A requests are byte-identical to the
+    /// pre-tool client (existing no-tool behavior is unchanged). Kept isolated from
+    /// `complete`'s networking so it can grow without touching the transport.
     private static func makeRequestBody(
         model: String,
         messages: [ChatMessage],
+        tools: [ToolSpec],
         temperature: Double?
     ) -> [String: Any] {
         var body: [String: Any] = [
             "model": model,
-            "messages": messages.map { ["role": $0.role.rawValue, "content": $0.content] },
+            "messages": messages.map(encodeMessage),
         ]
         if let temperature {
             body["temperature"] = temperature
         }
+        if !tools.isEmpty {
+            body["tools"] = tools.map(encodeTool)
+            // Permissive: let the model decide whether to call a tool or answer directly.
+            body["tool_choice"] = "auto"
+        }
         return body
     }
 
-    private static func extractContent(from data: Data) throws -> String {
+    /// Serializes one message into the OpenAI wire shape. Plain user/system/assistant
+    /// messages stay a simple `{role, content}` object (so a request with no tool traffic
+    /// round-trips to exactly the old payload); assistant messages that requested tools
+    /// carry a `tool_calls` array, and `.tool` results carry `tool_call_id` — both needed
+    /// so a multi-turn tool exchange the loop replays stays coherent for the provider.
+    private static func encodeMessage(_ message: ChatMessage) -> [String: Any] {
+        var dict: [String: Any] = ["role": message.role.rawValue]
+        if message.role == .assistant, !message.toolCalls.isEmpty {
+            // OpenAI allows null/empty content alongside tool_calls.
+            dict["content"] = message.content
+            dict["tool_calls"] = message.toolCalls.map { call in
+                [
+                    "id": call.id,
+                    "type": "function",
+                    "function": ["name": call.name, "arguments": call.argumentsJSON],
+                ]
+            }
+        } else {
+            dict["content"] = message.content
+        }
+        if let toolCallID = message.toolCallID {
+            dict["tool_call_id"] = toolCallID
+        }
+        return dict
+    }
+
+    private static func encodeTool(_ tool: ToolSpec) -> [String: Any] {
+        // `parametersJSONSchema` is a raw JSON object string; decode it back into the
+        // request dict. If it's malformed/empty, fall back to an empty object schema so a
+        // bad schema string can't take the whole request down.
+        let parameters = (try? JSONSerialization.jsonObject(with: Data(tool.parametersJSONSchema.utf8)))
+            as? [String: Any] ?? ["type": "object", "properties": [String: Any]()]
+        return [
+            "type": "function",
+            "function": [
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": parameters,
+            ],
+        ]
+    }
+
+    private static func extractOutcome(from data: Data) throws -> ChatCompletionOutcome {
         let decoded: CompletionResponse
         do {
             decoded = try JSONDecoder().decode(CompletionResponse.self, from: data)
         } catch {
             throw ClientError.malformedPayload(error.localizedDescription)
         }
-        guard let content = decoded.choices.first?.message.content else {
+        guard let message = decoded.choices.first?.message else {
             throw ClientError.noChoices
         }
-        return content
+        // Prefer tool calls when the model returned any; otherwise fall back to text.
+        if let toolCalls = message.tool_calls, !toolCalls.isEmpty {
+            return .toolCalls(toolCalls.map {
+                ToolCall(id: $0.id, name: $0.function.name, argumentsJSON: $0.function.arguments)
+            })
+        }
+        guard let content = message.content else {
+            throw ClientError.noChoices
+        }
+        return .text(content)
     }
 
     /// Minimal decode target — only the fields Cadence actually reads out of an
-    /// OpenAI-compatible chat-completions response.
+    /// OpenAI-compatible chat-completions response. `content` is optional because a
+    /// tool-calling turn may omit it; `tool_calls` is optional because a plain answer
+    /// omits it.
     private struct CompletionResponse: Decodable {
         struct Choice: Decodable {
             struct Message: Decodable {
-                let content: String
+                struct ToolCall: Decodable {
+                    struct Function: Decodable {
+                        let name: String
+                        let arguments: String
+                    }
+
+                    let id: String
+                    let function: Function
+                }
+
+                let content: String?
+                let tool_calls: [ToolCall]?
             }
 
             let message: Message

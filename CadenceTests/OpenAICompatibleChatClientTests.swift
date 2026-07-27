@@ -158,6 +158,182 @@ struct OpenAICompatibleChatClientTests {
         #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
     }
 
+    // MARK: - Tool calling
+
+    private func toolSpec() -> ToolSpec {
+        ToolSpec(
+            name: "search_notes",
+            description: "Search the vault.",
+            parametersJSONSchema: #"{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"#
+        )
+    }
+
+    @Test func includesToolsAndToolChoiceWhenToolsProvided() async throws {
+        reset()
+        StubURLProtocol.responseData = Data(#"{"choices":[{"message":{"content":"hi"}}]}"#.utf8)
+
+        let client = try OpenAICompatibleChatClient(
+            endpoint: #require(URL(string: "http://127.0.0.1:9876")),
+            model: "test-model",
+            session: makeSession()
+        )
+
+        _ = try await client.complete(
+            messages: [ChatMessage(role: .user, content: "find backprop")],
+            tools: [toolSpec()],
+            temperature: nil
+        )
+
+        let request = try #require(StubURLProtocol.lastRequest)
+        let bodyData = try #require(request.httpBodyData())
+        let json = try #require(JSONSerialization.jsonObject(with: bodyData) as? [String: Any])
+
+        #expect(json["tool_choice"] as? String == "auto")
+        let tools = try #require(json["tools"] as? [[String: Any]])
+        #expect(tools.count == 1)
+        #expect(tools[0]["type"] as? String == "function")
+        let function = try #require(tools[0]["function"] as? [String: Any])
+        #expect(function["name"] as? String == "search_notes")
+        #expect(function["description"] as? String == "Search the vault.")
+        // The raw schema string was decoded back into a nested object, not left as a string.
+        let parameters = try #require(function["parameters"] as? [String: Any])
+        #expect(parameters["type"] as? String == "object")
+        #expect((parameters["properties"] as? [String: Any])?["query"] != nil)
+    }
+
+    @Test func omitsToolKeysWhenNoToolsProvided() async throws {
+        reset()
+        StubURLProtocol.responseData = Data(#"{"choices":[{"message":{"content":"hi"}}]}"#.utf8)
+
+        let client = try OpenAICompatibleChatClient(
+            endpoint: #require(URL(string: "http://127.0.0.1:9876")),
+            model: "test-model",
+            session: makeSession()
+        )
+
+        _ = try await client.complete(
+            messages: [ChatMessage(role: .user, content: "hi")],
+            tools: [],
+            temperature: nil
+        )
+
+        let request = try #require(StubURLProtocol.lastRequest)
+        let bodyData = try #require(request.httpBodyData())
+        let json = try #require(JSONSerialization.jsonObject(with: bodyData) as? [String: Any])
+        #expect(json["tools"] == nil)
+        #expect(json["tool_choice"] == nil)
+    }
+
+    @Test func encodesAssistantToolCallsAndToolResultsInRequest() async throws {
+        reset()
+        StubURLProtocol.responseData = Data(#"{"choices":[{"message":{"content":"done"}}]}"#.utf8)
+
+        let client = try OpenAICompatibleChatClient(
+            endpoint: #require(URL(string: "http://127.0.0.1:9876")),
+            model: "test-model",
+            session: makeSession()
+        )
+
+        let messages = [
+            ChatMessage(role: .user, content: "find backprop"),
+            ChatMessage(
+                role: .assistant,
+                content: "",
+                toolCalls: [ToolCall(id: "call_1", name: "search_notes", argumentsJSON: #"{"query":"backprop"}"#)]
+            ),
+            ChatMessage(role: .tool, content: "Found 2 notes.", toolCallID: "call_1"),
+        ]
+
+        _ = try await client.complete(messages: messages, tools: [toolSpec()], temperature: nil)
+
+        let request = try #require(StubURLProtocol.lastRequest)
+        let bodyData = try #require(request.httpBodyData())
+        let json = try #require(JSONSerialization.jsonObject(with: bodyData) as? [String: Any])
+        let wire = try #require(json["messages"] as? [[String: Any]])
+        #expect(wire.count == 3)
+
+        // Assistant tool-call turn carries a tool_calls array in OpenAI's shape.
+        let assistantCalls = try #require(wire[1]["tool_calls"] as? [[String: Any]])
+        #expect(assistantCalls[0]["id"] as? String == "call_1")
+        #expect(assistantCalls[0]["type"] as? String == "function")
+        let fn = try #require(assistantCalls[0]["function"] as? [String: Any])
+        #expect(fn["name"] as? String == "search_notes")
+        #expect(fn["arguments"] as? String == #"{"query":"backprop"}"#)
+
+        // Tool result turn carries tool_call_id linking it back.
+        #expect(wire[2]["role"] as? String == "tool")
+        #expect(wire[2]["tool_call_id"] as? String == "call_1")
+        #expect(wire[2]["content"] as? String == "Found 2 notes.")
+    }
+
+    @Test func decodesToolCallsFromResponse() async throws {
+        reset()
+        StubURLProtocol.responseData = Data(#"""
+        {"choices":[{"message":{"content":null,"tool_calls":[
+            {"id":"call_abc","type":"function","function":{"name":"search_notes","arguments":"{\"query\":\"backprop\"}"}}
+        ]}}]}
+        """#.utf8)
+
+        let client = try OpenAICompatibleChatClient(
+            endpoint: #require(URL(string: "http://127.0.0.1:9876")),
+            model: "test-model",
+            session: makeSession()
+        )
+
+        let outcome = try await client.complete(
+            messages: [ChatMessage(role: .user, content: "find backprop")],
+            tools: [toolSpec()],
+            temperature: nil
+        )
+
+        guard case let .toolCalls(calls) = outcome else {
+            Issue.record("Expected .toolCalls, got \(outcome)")
+            return
+        }
+        #expect(calls.count == 1)
+        #expect(calls[0].id == "call_abc")
+        #expect(calls[0].name == "search_notes")
+        #expect(calls[0].argumentsJSON == #"{"query":"backprop"}"#)
+    }
+
+    @Test func returnsTextOutcomeWhenNoToolCallsPresent() async throws {
+        reset()
+        StubURLProtocol.responseData = Data(#"{"choices":[{"message":{"content":"plain answer"}}]}"#.utf8)
+
+        let client = try OpenAICompatibleChatClient(
+            endpoint: #require(URL(string: "http://127.0.0.1:9876")),
+            model: "test-model",
+            session: makeSession()
+        )
+
+        let outcome = try await client.complete(
+            messages: [ChatMessage(role: .user, content: "hi")],
+            tools: [toolSpec()],
+            temperature: nil
+        )
+        #expect(outcome == .text("plain answer"))
+    }
+
+    @Test func convenienceStringMethodThrowsWhenProviderReturnsUnexpectedToolCalls() async throws {
+        reset()
+        StubURLProtocol.responseData = Data(#"""
+        {"choices":[{"message":{"content":null,"tool_calls":[
+            {"id":"call_x","type":"function","function":{"name":"t","arguments":"{}"}}
+        ]}}]}
+        """#.utf8)
+
+        let client = try OpenAICompatibleChatClient(
+            endpoint: #require(URL(string: "http://127.0.0.1:9876")),
+            model: "test-model",
+            session: makeSession()
+        )
+
+        // The 2-arg convenience never offers tools, so calls coming back are an error.
+        await #expect(throws: ChatCompletionError.unexpectedToolCalls) {
+            _ = try await client.complete(messages: [ChatMessage(role: .user, content: "hi")], temperature: nil)
+        }
+    }
+
     // MARK: - Response decoding
 
     @Test func decodesContentFromChoices() async throws {
