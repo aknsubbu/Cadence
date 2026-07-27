@@ -16,6 +16,7 @@
 
 import AppKit
 import QuickLook
+import QuickLookThumbnailing
 import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
@@ -113,19 +114,18 @@ struct ResourceShelfContent: View {
 
     // MARK: - Empty state
 
+    /// Routed through the shared `EmptyStateView` — this was another of the
+    /// hand-rolled icon/title/message stacks that made the app's empty states
+    /// inconsistent from screen to screen.
     private var emptyShelf: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "tray")
-                .font(.system(size: 34))
-                .foregroundStyle(CadenceColor.textTertiary)
-            Text("This Shelf Is Empty")
-                .font(.system(.title3, weight: .heavy))
-                .foregroundStyle(CadenceColor.textPrimary)
-            Text("Drag files here, or add them to \(course.code)/Resources in Finder — Cadence picks up either way.")
-                .font(.subheadline)
-                .foregroundStyle(CadenceColor.textSecondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 360)
+        EmptyStateView(
+            icon: "tray",
+            title: "This Shelf Is Empty",
+            message: "Drag files here, or add them to \(course.code)/Resources in Finder — Cadence picks up either way."
+        ) {
+            Button("Add Files…") { openFilePanel() }
+                .buttonStyle(.borderedProminent)
+                .tint(CadenceColor.accent)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -138,27 +138,31 @@ struct ResourceShelfContent: View {
 
     private var grid: some View {
         ScrollView {
-            LazyVGrid(columns: columns, spacing: 14) {
+            LazyVGrid(columns: columns, spacing: CadenceSpacing.lg) {
                 ForEach(items) { item in
-                    ResourceShelfCard(item: item, isSelected: selectedFilePath == item.filePath)
-                        .onTapGesture(count: 2) {
-                            selectedFilePath = item.filePath
-                            openItem(filePath: item.filePath)
+                    ResourceShelfCard(
+                        item: item,
+                        isSelected: selectedFilePath == item.filePath,
+                        fileURL: vaultURL.appendingPathComponent(item.filePath)
+                    )
+                    .onTapGesture(count: 2) {
+                        selectedFilePath = item.filePath
+                        openItem(filePath: item.filePath)
+                    }
+                    .onTapGesture {
+                        selectedFilePath = item.filePath
+                    }
+                    .contextMenu {
+                        Button("Quick Look") { showQuickLook(for: item.filePath) }
+                        Button("Show in Finder") { showInFinder(item) }
+                        if isMarkdown(item) {
+                            Button("Open in Obsidian") { openInObsidian(item) }
+                                .disabled(obsidianVaultName == nil)
                         }
-                        .onTapGesture {
-                            selectedFilePath = item.filePath
-                        }
-                        .contextMenu {
-                            Button("Quick Look") { showQuickLook(for: item.filePath) }
-                            Button("Show in Finder") { showInFinder(item) }
-                            if isMarkdown(item) {
-                                Button("Open in Obsidian") { openInObsidian(item) }
-                                    .disabled(obsidianVaultName == nil)
-                            }
-                        }
+                    }
                 }
             }
-            .padding(20)
+            .padding(CadenceSpacing.xl)
         }
     }
 
@@ -288,41 +292,41 @@ struct ResourceShelfContent: View {
     }
 }
 
-/// One shelf card: file icon, name, and date added.
+/// One shelf card: a real content thumbnail where the system can produce one,
+/// the file's name, and the date added.
+///
+/// The shelf used to draw every item as a generic 42pt file-type icon, so a folder
+/// of twelve PDFs was twelve identical red glyphs and the filename was the only
+/// way to tell slides from a problem set. `QuickLookThumbnailing` renders actual
+/// page/image content, falling back to the type icon only when it can't.
 private struct ResourceShelfCard: View {
     let item: ResourceItem
     let isSelected: Bool
+    let fileURL: URL
+
+    @State private var thumbnail: NSImage?
 
     private var isLink: Bool {
         item.fileType == ResourceShelfService.webLocationExtension
     }
 
     var body: some View {
-        VStack(spacing: 8) {
-            Group {
-                if isLink {
-                    Image(systemName: "link")
-                        .resizable()
-                        .scaledToFit()
-                        .foregroundStyle(CadenceColor.accent)
-                } else {
-                    Image(nsImage: NSWorkspace.shared.icon(for: UTType(filenameExtension: item.fileType) ?? .data))
-                        .resizable()
-                        .scaledToFit()
-                }
-            }
-            .frame(width: 42, height: 42)
+        VStack(spacing: CadenceSpacing.sm) {
+            thumbnailView
+                .frame(width: 64, height: 64)
+
             Text(item.fileName)
-                .font(.system(size: 12, weight: .medium))
+                .font(CadenceFont.caption)
                 .foregroundStyle(CadenceColor.textPrimary)
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
+
             Text(item.dateAdded, style: .date)
-                .font(.system(size: 10))
+                .font(CadenceFont.dense)
                 .foregroundStyle(CadenceColor.textTertiary)
         }
-        .padding(12)
-        .frame(height: 140)
+        .padding(CadenceSpacing.md)
+        .frame(height: 168)
         .frame(maxWidth: .infinity)
         .background(
             RoundedRectangle(cornerRadius: CadenceRadius.block, style: .continuous)
@@ -332,6 +336,52 @@ private struct ResourceShelfCard: View {
             RoundedRectangle(cornerRadius: CadenceRadius.block, style: .continuous)
                 .strokeBorder(isSelected ? CadenceColor.accent : CadenceColor.border, lineWidth: isSelected ? 2 : 1)
         )
+        .task(id: item.filePath) {
+            await loadThumbnail()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(item.fileName)
+    }
+
+    @ViewBuilder
+    private var thumbnailView: some View {
+        if isLink {
+            Image(systemName: "link")
+                .resizable()
+                .scaledToFit()
+                .foregroundStyle(CadenceColor.info)
+                .padding(CadenceSpacing.md)
+        } else if let thumbnail {
+            Image(nsImage: thumbnail)
+                .resizable()
+                .scaledToFit()
+                .clipShape(RoundedRectangle(cornerRadius: CadenceRadius.control, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: CadenceRadius.control, style: .continuous)
+                        .strokeBorder(CadenceColor.border)
+                )
+        } else {
+            Image(nsImage: NSWorkspace.shared.icon(for: UTType(filenameExtension: item.fileType) ?? .data))
+                .resizable()
+                .scaledToFit()
+                .padding(CadenceSpacing.xs)
+        }
+    }
+
+    /// Requests a content thumbnail, falling back silently to the type icon. A
+    /// missing thumbnail is a normal outcome (unsupported type, file just
+    /// deleted), never an error worth surfacing on a file card.
+    private func loadThumbnail() async {
+        guard !isLink else { return }
+        let request = QLThumbnailGenerator.Request(
+            fileAt: fileURL,
+            size: CGSize(width: 128, height: 128),
+            scale: 2,
+            representationTypes: .thumbnail
+        )
+        let generated = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request)
+        guard let generated else { return }
+        thumbnail = NSImage(cgImage: generated.cgImage, size: .zero)
     }
 }
 
@@ -362,7 +412,7 @@ private struct AddResourceLinkSheet: View {
 
                 if let validationMessage {
                     Text(validationMessage)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(CadenceColor.danger)
                         .font(.footnote)
                 }
             }

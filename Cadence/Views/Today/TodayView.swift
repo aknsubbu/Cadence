@@ -3,16 +3,35 @@
 //  Cadence
 //
 //  The app's default landing screen (spec §3.2): today's classes, deadlines due
-//  today plus overdue-incomplete ones (Sprint 2, real Deadline data), and the
-//  reviews due today (Sprint 6, real Topic data via ReviewQueueLogic). The reviews
-//  card is informational and does not navigate — RootView selection is local @State,
-//  matching the deadlines card's precedent.
+//  today plus overdue-incomplete ones, and the reviews due today.
+//
+//  THREE CHANGES from the original:
+//
+//  1. ADAPTIVE LAYOUT. The two columns were a plain `HStack`, so at a narrow
+//     window both cards crushed toward unreadable. `ViewThatFits` drops to a
+//     single column when there isn't room for two.
+//
+//  2. THE CARDS ACT. Deadlines can be completed in place, and the class/review
+//     cards navigate to their sections. Previously every card on the landing
+//     screen was inert — the reviews card was explicitly documented as
+//     "informational and does not navigate" because section selection was
+//     `RootView`-private state. It's a binding now, so this screen can drive it.
+//
+//  3. A DATE HEADER. "Today" as a window title says which screen you're on, not
+//     which day it is.
 //
 
 import SwiftData
 import SwiftUI
 
 struct TodayView: View {
+    /// The shell's section selection, so cards can navigate.
+    @Binding var selection: AppSection?
+
+    @Environment(\.modelContext) private var modelContext
+    @Environment(CalendarSyncManager.self) private var calendarSync
+    @Environment(VaultChangePublisher.self) private var changePublisher
+
     @Query(sort: \Course.name) private var courses: [Course]
     @Query(sort: \Deadline.dueDate) private var deadlines: [Deadline]
     @Query(sort: \Topic.nextReviewDate) private var topics: [Topic]
@@ -25,9 +44,8 @@ struct TodayView: View {
         DeadlineListLogic.dueTodayOrOverdue(deadlines.map(DeadlineSnapshot.init), now: .now)
     }
 
-    /// Fallback shown under the "Deadlines Due" card only when nothing's due
-    /// today — the 5 closest upcoming deadlines, so the card isn't just an
-    /// empty "nothing due" message.
+    /// Shown under the "Deadlines Due" card only when nothing's due today — the 5
+    /// closest upcoming deadlines, so the card isn't just an empty message.
     private var upcomingDeadlines: [DeadlineSnapshot] {
         guard deadlinesDueToday.isEmpty else { return [] }
         return DeadlineListLogic.upcoming(deadlines.map(DeadlineSnapshot.init), after: .now, limit: 5)
@@ -39,228 +57,292 @@ struct TodayView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: CadenceSpacing.xl) {
+                ScreenHeader(
+                    title: greeting,
+                    subtitle: Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day())
+                )
+
                 NextClassIndicatorView(courses: courses, style: .card)
 
-                HStack(alignment: .top, spacing: 20) {
-                    todayClassesCard
+                // Two columns when there's room, one when there isn't. The fixed
+                // HStack this replaces squashed both cards at narrow widths.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: CadenceSpacing.xl) {
+                        todayClassesCard.frame(maxWidth: .infinity, alignment: .leading)
+                        VStack(spacing: CadenceSpacing.lg) {
+                            deadlinesDueCard
+                            reviewsDueCard
+                        }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(minWidth: 720)
 
-                    VStack(spacing: 16) {
+                    VStack(spacing: CadenceSpacing.lg) {
+                        todayClassesCard
                         deadlinesDueCard
                         reviewsDueCard
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .padding(24)
+            .padding(CadenceSpacing.xl)
         }
+        .background(CadenceColor.ground)
         .navigationTitle("Today")
     }
 
-    private var deadlinesDueCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "checklist")
-                    .foregroundStyle(CadenceColor.textTertiary)
-                Text("Deadlines Due")
-                    .font(.system(.subheadline, design: .default, weight: .bold))
-                    .foregroundStyle(CadenceColor.textSecondary)
+    private var greeting: String {
+        let hour = Calendar.current.component(.hour, from: .now)
+        switch hour {
+        case 0 ..< 12: return "Good morning"
+        case 12 ..< 17: return "Good afternoon"
+        default: return "Good evening"
+        }
+    }
+
+    // MARK: - Classes
+
+    private var todayClassesCard: some View {
+        CadenceCard(padded: false) {
+            CardHeader(title: "Today's Classes", icon: "calendar") {
+                if !todaySessions.isEmpty {
+                    CountBadge(count: todaySessions.count)
+                }
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
 
-            Rectangle().fill(CadenceColor.border).frame(height: 1)
-
-            if deadlinesDueToday.isEmpty {
-                Text("Nothing due today. \u{1F389}")
-                    .font(.subheadline)
-                    .foregroundStyle(CadenceColor.textTertiary)
-                    .padding(18)
-
-                if !upcomingDeadlines.isEmpty {
-                    Rectangle().fill(CadenceColor.border).frame(height: 1)
-
-                    Text("Coming Up")
-                        .font(.system(.caption, design: .default, weight: .bold))
-                        .foregroundStyle(CadenceColor.textSecondary)
-                        .padding(.horizontal, 18)
-                        .padding(.top, 12)
-                        .padding(.bottom, 6)
-
-                    ForEach(upcomingDeadlines) { deadline in
-                        HStack(spacing: 12) {
+            if todaySessions.isEmpty {
+                cardPlaceholder("No classes today.")
+            } else {
+                ForEach(todaySessions) { session in
+                    Button {
+                        selection = .schedule
+                    } label: {
+                        HStack(spacing: CadenceSpacing.md) {
+                            Circle()
+                                .fill(Color(hex: session.colorHex))
+                                .frame(width: 8, height: 8)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(deadline.title)
-                                    .font(.system(.subheadline, design: .default, weight: .semibold))
+                                Text(session.courseName)
+                                    .font(CadenceFont.rowTitle)
                                     .foregroundStyle(CadenceColor.textPrimary)
-                                Text(courseName(for: deadline.courseCode))
-                                    .font(.caption)
+                                Text(sessionSubtitle(session))
+                                    .font(CadenceFont.caption)
                                     .foregroundStyle(CadenceColor.textSecondary)
                             }
-                            Spacer()
-                            Text(DeadlineListLogic.countdownText(for: deadline, now: .now))
-                                .font(.system(.caption, weight: .semibold))
+                            Spacer(minLength: CadenceSpacing.sm)
+                            Text("\(minutesToTimeString(session.startMinutes))\u{2013}\(minutesToTimeString(session.endMinutes))")
+                                .font(CadenceFont.caption)
                                 .foregroundStyle(CadenceColor.textSecondary)
                         }
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 12)
+                        .padding(.horizontal, CadenceSpacing.lg)
+                        .padding(.vertical, CadenceSpacing.md)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .cadenceHover(cornerRadius: 0)
+                    .help("Show this class on the schedule")
 
+                    if session.id != todaySessions.last?.id {
+                        CadenceDivider()
+                    }
+                }
+            }
+        }
+    }
+
+    private func sessionSubtitle(_ session: UpcomingSession) -> String {
+        [session.instructor, session.location]
+            .filter { !$0.isEmpty }
+            .joined(separator: " \u{00B7} ")
+    }
+
+    // MARK: - Deadlines
+
+    private var deadlinesDueCard: some View {
+        CadenceCard(padded: false) {
+            CardHeader(title: "Deadlines Due", icon: "checklist") {
+                if !deadlinesDueToday.isEmpty {
+                    CountBadge(count: deadlinesDueToday.count, status: hasOverdue ? .danger : .warning)
+                }
+            }
+
+            if deadlinesDueToday.isEmpty {
+                cardPlaceholder("Nothing due today.")
+
+                if !upcomingDeadlines.isEmpty {
+                    CadenceDivider()
+                    SectionLabel("Coming Up")
+                        .padding(.horizontal, CadenceSpacing.lg)
+                        .padding(.top, CadenceSpacing.md)
+                        .padding(.bottom, CadenceSpacing.xs)
+
+                    ForEach(upcomingDeadlines) { deadline in
+                        deadlineRow(deadline, isUrgent: false)
                         if deadline.id != upcomingDeadlines.last?.id {
-                            Rectangle().fill(CadenceColor.border).frame(height: 1)
+                            CadenceDivider()
                         }
                     }
                 }
             } else {
                 ForEach(deadlinesDueToday) { deadline in
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(deadline.title)
-                                .font(.system(.subheadline, design: .default, weight: .semibold))
-                                .foregroundStyle(CadenceColor.textPrimary)
-                            Text(courseName(for: deadline.courseCode))
-                                .font(.caption)
-                                .foregroundStyle(CadenceColor.textSecondary)
-                        }
-                        Spacer()
-                        Text(DeadlineListLogic.countdownText(for: deadline, now: .now))
-                            .font(.system(.caption, weight: .semibold))
-                            .foregroundStyle(DeadlineListLogic.isOverdue(deadline, now: .now) ? .red : CadenceColor.accent)
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
-
+                    deadlineRow(deadline, isUrgent: true)
                     if deadline.id != deadlinesDueToday.last?.id {
-                        Rectangle().fill(CadenceColor.border).frame(height: 1)
+                        CadenceDivider()
                     }
                 }
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: CadenceRadius.card, style: .continuous)
-                .fill(CadenceColor.surfaceCard)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: CadenceRadius.card, style: .continuous)
-                .strokeBorder(CadenceColor.border)
-        )
     }
 
-    private var reviewsDueCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "brain.head.profile")
+    private var hasOverdue: Bool {
+        deadlinesDueToday.contains { DeadlineListLogic.isOverdue($0, now: .now) }
+    }
+
+    /// One deadline row with a working completion toggle. The landing screen used
+    /// to render these as flat text, so the most common action on the most
+    /// prominent screen required navigating away first.
+    private func deadlineRow(_ deadline: DeadlineSnapshot, isUrgent: Bool) -> some View {
+        let overdue = DeadlineListLogic.isOverdue(deadline, now: .now)
+        return HStack(spacing: CadenceSpacing.md) {
+            Button {
+                toggleComplete(deadline)
+            } label: {
+                Image(systemName: "circle")
+                    .font(.system(size: 16))
                     .foregroundStyle(CadenceColor.textTertiary)
-                Text("Reviews Due")
-                    .font(.system(.subheadline, design: .default, weight: .bold))
+            }
+            .buttonStyle(.plain)
+            .help("Mark complete")
+            .accessibilityLabel("Mark \(deadline.title) complete")
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(deadline.title)
+                    .font(CadenceFont.rowTitle)
+                    .foregroundStyle(CadenceColor.textPrimary)
+                Text(courseName(for: deadline.courseCode))
+                    .font(CadenceFont.caption)
                     .foregroundStyle(CadenceColor.textSecondary)
-                Spacer()
+            }
+
+            Spacer(minLength: CadenceSpacing.sm)
+
+            Text(DeadlineListLogic.countdownText(for: deadline, now: .now))
+                .font(CadenceFont.metric)
+                .foregroundStyle(
+                    overdue ? CadenceColor.danger
+                        : (isUrgent ? CadenceColor.warning : CadenceColor.textSecondary)
+                )
+        }
+        .padding(.horizontal, CadenceSpacing.lg)
+        .padding(.vertical, CadenceSpacing.md)
+        .contentShape(Rectangle())
+        .onTapGesture { selection = .deadlines }
+        .cadenceHover(cornerRadius: 0)
+    }
+
+    /// Completes a deadline in place and runs the same Calendar sync path
+    /// `DeadlinesView` uses, so a tick here is identical to a tick there.
+    private func toggleComplete(_ snapshot: DeadlineSnapshot) {
+        guard let deadline = deadlines.first(where: { $0.id == snapshot.id }) else { return }
+        deadline.isComplete = true
+        deadline.completedDate = .now
+        do {
+            try modelContext.save()
+        } catch {
+            return
+        }
+        changePublisher.record(.deadlineChanged(courseCode: deadline.courseCode))
+
+        let saved = DeadlineSnapshot(deadline)
+        Task { @MainActor in
+            let outcome = await DeadlineCalendarSync.apply(action: .save, to: saved, using: calendarSync)
+            if case let .failed(reason) = outcome {
+                calendarSync.recordSyncFailure(reason)
+            }
+        }
+    }
+
+    // MARK: - Reviews
+
+    private var reviewsDueCard: some View {
+        CadenceCard(padded: false) {
+            CardHeader(title: "Reviews Due", icon: "brain.head.profile") {
                 if !reviewsDueToday.isEmpty {
-                    Text("\(reviewsDueToday.count)")
-                        .font(.system(.caption, weight: .semibold))
-                        .foregroundStyle(CadenceColor.accent)
+                    CountBadge(count: reviewsDueToday.count, status: .info)
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
-
-            Rectangle().fill(CadenceColor.border).frame(height: 1)
 
             if reviewsDueToday.isEmpty {
-                Text("Nothing to review today.")
-                    .font(.subheadline)
-                    .foregroundStyle(CadenceColor.textTertiary)
-                    .padding(18)
+                cardPlaceholder("Nothing to review today.")
             } else {
-                ForEach(reviewsDueToday) { topic in
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(topic.title.isEmpty ? topic.notePath : topic.title)
-                                .font(.system(.subheadline, design: .default, weight: .semibold))
-                                .foregroundStyle(CadenceColor.textPrimary)
-                            Text(courseName(for: topic.courseCode))
-                                .font(.caption)
-                                .foregroundStyle(CadenceColor.textSecondary)
+                ForEach(reviewsDueToday.prefix(5), id: \.id) { topic in
+                    Button {
+                        selection = .review
+                    } label: {
+                        HStack(spacing: CadenceSpacing.md) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(topic.title.isEmpty ? topic.notePath : topic.title)
+                                    .font(CadenceFont.rowTitle)
+                                    .foregroundStyle(CadenceColor.textPrimary)
+                                Text(courseName(for: topic.courseCode))
+                                    .font(CadenceFont.caption)
+                                    .foregroundStyle(CadenceColor.textSecondary)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2)
+                                .foregroundStyle(CadenceColor.textQuaternary)
                         }
-                        Spacer()
+                        .padding(.horizontal, CadenceSpacing.lg)
+                        .padding(.vertical, CadenceSpacing.md)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
+                    .buttonStyle(.plain)
+                    .cadenceHover(cornerRadius: 0)
+                    .help("Start reviewing")
 
-                    if topic.id != reviewsDueToday.last?.id {
-                        Rectangle().fill(CadenceColor.border).frame(height: 1)
+                    if topic.id != reviewsDueToday.prefix(5).last?.id {
+                        CadenceDivider()
                     }
+                }
+
+                if reviewsDueToday.count > 5 {
+                    CadenceDivider()
+                    Button {
+                        selection = .review
+                    } label: {
+                        Text("^[\(reviewsDueToday.count - 5) more topic](inflect: true) due")
+                            .font(CadenceFont.caption)
+                            .foregroundStyle(CadenceColor.info)
+                            .padding(.horizontal, CadenceSpacing.lg)
+                            .padding(.vertical, CadenceSpacing.md)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: CadenceRadius.card, style: .continuous)
-                .fill(CadenceColor.surfaceCard)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: CadenceRadius.card, style: .continuous)
-                .strokeBorder(CadenceColor.border)
-        )
+    }
+
+    // MARK: - Helpers
+
+    private func cardPlaceholder(_ text: String) -> some View {
+        Text(text)
+            .font(CadenceFont.body)
+            .foregroundStyle(CadenceColor.textTertiary)
+            .padding(CadenceSpacing.lg)
     }
 
     private func courseName(for code: String) -> String {
         courses.first(where: { $0.code == code })?.name ?? code
     }
-
-    private var todayClassesCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Today's Classes")
-                .font(.system(.subheadline, design: .default, weight: .bold))
-                .foregroundStyle(CadenceColor.textSecondary)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 14)
-
-            Rectangle().fill(CadenceColor.border).frame(height: 1)
-
-            if todaySessions.isEmpty {
-                Text("No classes today.")
-                    .font(.subheadline)
-                    .foregroundStyle(CadenceColor.textTertiary)
-                    .padding(18)
-            } else {
-                ForEach(todaySessions) { session in
-                    HStack(spacing: 12) {
-                        Circle()
-                            .fill(Color(hex: session.colorHex))
-                            .frame(width: 7, height: 7)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(session.courseName)
-                                .font(.system(.subheadline, design: .default, weight: .semibold))
-                            Text("\(session.instructor) \u{00B7} \(session.location)")
-                                .font(.caption)
-                                .foregroundStyle(CadenceColor.textSecondary)
-                        }
-                        Spacer()
-                        Text("\(minutesToTimeString(session.startMinutes))\u{2013}\(minutesToTimeString(session.endMinutes))")
-                            .font(.caption)
-                            .foregroundStyle(CadenceColor.textSecondary)
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
-
-                    if session.id != todaySessions.last?.id {
-                        Rectangle().fill(CadenceColor.border).frame(height: 1)
-                    }
-                }
-            }
-        }
-        .background(
-            RoundedRectangle(cornerRadius: CadenceRadius.card, style: .continuous)
-                .fill(CadenceColor.surfaceCard)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: CadenceRadius.card, style: .continuous)
-                .strokeBorder(CadenceColor.border)
-        )
-    }
 }
 
 #Preview {
-    TodayView()
+    TodayView(selection: .constant(.today))
         .modelContainer(for: [Course.self, Deadline.self, Topic.self], inMemory: true)
+        .environment(CalendarSyncManager())
+        .environment(VaultChangePublisher())
+        .frame(width: 900, height: 700)
 }

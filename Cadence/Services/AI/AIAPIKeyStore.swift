@@ -11,8 +11,14 @@
 //  secret somewhere, and Keychain is the system-provided, encrypted, per-user place to
 //  do it (not a new third-party dependency).
 //
-//  One item per provider (`account` = `AIProvider.rawValue`), so switching between
-//  providers in Settings doesn't clobber a previously-entered key for another provider.
+//  One item per `account` string, so switching between accounts in Settings doesn't
+//  clobber a previously-entered key for another account. Originally keyed strictly by
+//  `AIProvider` (one account per chat provider); generalized to a plain `String` account
+//  identifier (AI features, Tier 3, docs/ai-features-spec.md §3.6/§4 web-research tools)
+//  so a non-chat credential — the Tavily key, under the `"tavily"` account — can share
+//  this same Keychain-backed store instead of needing a second wrapper or polluting
+//  `AIProvider` with a non-chat case. Existing chat callers pass `provider.rawValue`
+//  explicitly, so on-disk Keychain accounts are byte-identical to before this change.
 //
 //  `nonisolated` + `@unchecked Sendable`: Keychain Services (`Security` framework) is
 //  itself thread-safe; this type holds no mutable state of its own.
@@ -28,9 +34,9 @@ final nonisolated class AIAPIKeyStore: @unchecked Sendable {
         self.service = service
     }
 
-    /// Reads the stored key for `provider`, or `nil` if none is set.
-    func apiKey(for provider: AIProvider) -> String? {
-        var query = baseQuery(account: provider.rawValue)
+    /// Reads the stored key for `account`, or `nil` if none is set.
+    func apiKey(for account: String) -> String? {
+        var query = baseQuery(account: account)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
 
@@ -40,16 +46,15 @@ final nonisolated class AIAPIKeyStore: @unchecked Sendable {
         return String(data: data, encoding: .utf8)
     }
 
-    /// Sets (or clears, when `key` is `nil`/empty) the stored key for `provider`.
-    func setAPIKey(_ key: String?, for provider: AIProvider) {
-        let account = provider.rawValue
+    /// Sets (or clears, when `key` is `nil`/empty) the stored key for `account`.
+    func setAPIKey(_ key: String?, for account: String) {
         guard let key, !key.isEmpty else {
             SecItemDelete(baseQuery(account: account) as CFDictionary)
             return
         }
 
         let data = Data(key.utf8)
-        if apiKey(for: provider) != nil {
+        if apiKey(for: account) != nil {
             let update = [kSecValueData as String: data]
             SecItemUpdate(baseQuery(account: account) as CFDictionary, update as CFDictionary)
         } else {

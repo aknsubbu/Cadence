@@ -48,36 +48,77 @@ final class ChatSessionModel {
         /// Empty for user turns; populated for assistant turns that used RAG context
         /// (including turns where retrieval genuinely found nothing).
         let citations: [HybridSearchService.ResultGroup]
+        /// Short, human-readable descriptions of tool calls that ran before this
+        /// assistant turn's answer (e.g. "Searched notes for backprop"), surfaced by
+        /// `SidebarChatView` as a subdued activity row (spec §3.6/§4). Defaulted to empty
+        /// so every existing call site keeps compiling unchanged.
+        ///
+        /// PHASE B2 SCOPE: this is the UI-facing surface; nothing currently populates it
+        /// with real data. `CoachToolLoop.Outcome.message` doesn't yet carry which tools
+        /// ran in the same turn (see that type's CONTINUATION note — it only ever carried
+        /// the final text) — wiring real tool-call activity through `send` below is a
+        /// follow-up once the loop's `Outcome` is extended to report it.
+        let activity: [String]
 
         init(
             id: UUID = UUID(),
             role: ChatMessage.Role,
             content: String,
-            citations: [HybridSearchService.ResultGroup] = []
+            citations: [HybridSearchService.ResultGroup] = [],
+            activity: [String] = []
         ) {
             self.id = id
             self.role = role
             self.content = content
             self.citations = citations
+            self.activity = activity
         }
     }
 
     private(set) var turns: [ChatTurn] = []
     private(set) var isResponding = false
 
+    /// Clears the transcript, starting a fresh conversation.
+    ///
+    /// The session is already ephemeral (it resets on relaunch, per spec), but the
+    /// chat panel's "new conversation" control needs to drop history mid-session
+    /// too — both so a new question isn't answered in the shadow of an unrelated
+    /// thread, and because the whole transcript is resent as context on every turn.
+    ///
+    /// Refuses while a response is in flight: the running `send` appends to `turns`
+    /// when it completes, so clearing underneath it would leave a stray reply with
+    /// no question attached.
+    func reset() {
+        guard !isResponding else { return }
+        turns.removeAll()
+    }
+
     /// Runs one turn: appends the user's message, retrieves grounding context, calls the
     /// chat model with that context plus the running conversation history, and appends
     /// the response (or a clear error turn) as the assistant's message. Empty/whitespace
     /// input is silently ignored (no turn appended).
     ///
-    /// - Parameter vaultContext: the user's courses/deadlines/review-queue summary (see
-    ///   `VaultContextBuilder`), already formatted by the caller. Defaults to empty for
-    ///   call sites (tests) that don't care about it — production always passes the real
-    ///   summary.
+    /// - Parameters:
+    ///   - vaultContext: the user's courses/deadlines/review-queue summary (see
+    ///     `VaultContextBuilder`), already formatted by the caller. Defaults to empty for
+    ///     call sites (tests) that don't care about it — production always passes the real
+    ///     summary.
+    ///   - tools: the Cadence Coach tool registry (spec §4). DEFAULTS TO EMPTY, which is
+    ///     the Tier 2 read-only path: the loop then makes exactly one model call and
+    ///     returns its text, byte-identical to the pre-tool chat. Phase B1 passes real
+    ///     tools here to upgrade this into the Coach (§3.6).
+    ///   - toolContext: what the tools run against (SwiftData context, later the vault).
+    ///     Required once `tools` is non-empty; ignored when the registry is empty.
+    ///   - onPendingWrites: invoked when the model proposes writes (spec §5) instead of
+    ///     answering, so the UI can run the propose → review → commit gate. `nil` on the
+    ///     read-only path, where it can never fire.
     func send(
         _ text: String,
         chatClient: any ChatCompletionClient,
         vaultContext: String = "",
+        tools: [CoachTool] = [],
+        toolContext: CoachToolContext? = nil,
+        onPendingWrites: (([PendingWrite]) -> Void)? = nil,
         retrieve: (String) async throws -> [HybridSearchService.ResultGroup]
     ) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -101,9 +142,20 @@ final class ChatSessionModel {
         let history = turns.map { ChatMessage(role: $0.role, content: $0.content) }
         let messages = [contextMessage] + history
 
+        // The loop with an empty registry makes one model call and returns its text —
+        // exactly today's read-only behavior. With real tools it drives the ReAct cycle.
+        let loop = CoachToolLoop(client: chatClient, tools: tools)
         do {
-            let reply = try await chatClient.complete(messages: messages, temperature: nil)
-            turns.append(ChatTurn(role: .assistant, content: reply, citations: citations))
+            let outcome = try await loop.run(messages: messages, context: toolContext, temperature: nil)
+            switch outcome {
+            case let .message(reply):
+                // TODO(integration): once `CoachToolLoop.Outcome.message` reports which
+                // tools ran this turn, thread that through as `activity:` here instead of
+                // the empty default (see `ChatTurn.activity`'s header).
+                turns.append(ChatTurn(role: .assistant, content: reply, citations: citations))
+            case let .pendingWrites(writes):
+                onPendingWrites?(writes)
+            }
         } catch {
             turns.append(ChatTurn(role: .assistant, content: Self.errorMessage(for: error)))
         }

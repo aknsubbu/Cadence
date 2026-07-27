@@ -23,11 +23,10 @@ Concretely:
 | **Schedule** | Mon–Fri weekly grid of course sessions, "next class in Xh Ym" live countdown, tap-to-detail, one-time `.ics` drag-and-drop import, full manual CRUD. |
 | **Deadlines** | Add/edit/complete assignments and exams per course; sorted list + month-calendar view; countdown text; overdue flagging. Every deadline syncs to a dedicated macOS Calendar via EventKit. |
 | **Resources** | Per-course file shelf backed by each course's `Resources/` folder — two-way sync via an FSEvents watcher, so dropping a file in Finder or the app shelf shows up either way. Quick Look preview. |
-| **Notes & Search** | FTS5 full-text search over your Obsidian vault, note list grouped by course, headings/metadata/backlinks pane, "Open in Obsidian" deep links. |
-| **AI Search** | A second, hybrid (keyword + vector) search tab with course/tag/type/date filters, built on the same chunk index as the sidebar chat. |
+| **Library** | One browse-and-search surface over your vault: a note list grouped by course, a search field with a Keyword (FTS5) / Meaning (hybrid keyword + vector) toggle, and course/tag/kind/date filters in semantic mode. The detail pane renders the note itself — read-only — alongside its outline, backlinks, and metadata, with "Open in Obsidian" deep links for editing. |
 | **Review** | Spaced-repetition queue (SM-2) over `Topic`s that point at (never duplicate) a note; Again/Hard/Good/Easy grading; deep-links into the source note. |
 | **Analytics** | Per-course breakdown — topics logged, reviews completed, deadlines hit/late/missed/pending. Plain counts, not gamified. |
-| **AI Chat** | A toggleable sidebar panel, read-only Q&A grounded in your vault (RAG) plus your schedule/deadlines/review queue — no tool-calling, no writes. |
+| **AI Chat** | A toggleable sidebar panel with its own header (provider status, new conversation, close), read-only Q&A grounded in your vault (RAG) plus your schedule/deadlines/review queue. |
 | **Menu Bar** | `MenuBarExtra` glance: next class + due-today count, no need to open the app. |
 | **Notifications** | Local alert before each class; a daily digest of what's due. Off by default, no permission prompt until you opt in. |
 | **Version Control** | Debounced local auto-commit on every change; configurable periodic auto-push; manual "Push Now"; git-init offer; actionable error surfacing. Credentials are never touched by the app — it relies entirely on your existing git/SSH setup. |
@@ -53,9 +52,9 @@ Cadence/
   Models/         SwiftData models — Course, Deadline, Topic, NoteIndex, ResourceItem — plus value types (SessionBlock, SessionType, Weekday)
   Services/       Business logic: vault/git, indexing, calendar sync, notifications, SM-2, analytics, export
     AI/           Chat client, embedder, chunking/tagging, hybrid retrieval, RAG prompt building
-  Views/          One folder per sidebar section (Today, Schedule, Deadlines, Resources, Notes, Search, Review, Analytics, Settings), plus Chat and shared Components
-  Support/        Theme.swift — the dark-mode color/spacing palette
-CadenceTests/     Swift Testing unit tests (46 files) — mirrors Services/Models, pure logic only
+  Views/          One folder per sidebar section (Today, Schedule, Deadlines, Review, Library, Resources, Analytics), plus Settings (a ⌘, scene, not a sidebar row), Chat, and shared Components
+  Support/        Theme.swift (design tokens: color, type, spacing, radius, interaction states) and Components.swift (CadenceCard, CardHeader, SectionLabel, StatusPill, EmptyStateView, …)
+CadenceTests/     Swift Testing unit tests — mirrors Services/Models, pure logic only
 docs/             Feature spec, AI spec, on-disk file-format spec (see below)
 design/           A standalone design-token system (Modernist) that informed Theme.swift's palette by hand — not wired into the app at build time
 ```

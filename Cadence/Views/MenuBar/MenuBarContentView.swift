@@ -81,10 +81,7 @@ struct MenuBarContentView: View {
 
     private func nextClassRow(_ outcome: NextClassCalculator.Outcome?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(outcome == nil ? "NEXT CLASS" : (outcome?.kind == .inProgress ? "IN PROGRESS" : "NEXT CLASS"))
-                .font(.system(size: 9.5, weight: .bold))
-                .tracking(0.6)
-                .foregroundStyle(CadenceColor.textTertiary)
+            SectionLabel(outcome?.kind == .inProgress ? "In Progress" : "Next Class")
 
             if let outcome {
                 Text(outcome.session.courseName)

@@ -70,7 +70,7 @@ struct CourseEditorView: View {
 
                 if let validationError {
                     Text(validationError.errorDescription ?? "Invalid course code.")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(CadenceColor.danger)
                         .font(.footnote)
                 }
 

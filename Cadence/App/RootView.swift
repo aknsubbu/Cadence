@@ -2,12 +2,22 @@
 //  RootView.swift
 //  Cadence
 //
-//  The app shell: a sidebar of AppSection cases driving a detail column. Every
-//  section is an empty-state stub in Sprint 0 except Settings (functional v0).
+//  The app shell: a grouped sidebar of AppSection cases driving a detail column.
+//
+//  SIDEBAR BADGES: the sidebar shows live counts for deadlines due/overdue and
+//  reviews due. The app already computed exactly these numbers for the menu bar
+//  (`MenuBarSummaryBuilder`, `ReviewQueueLogic`) — they simply weren't surfaced in
+//  the app's own navigation, so the one place that told you what needed attention
+//  was outside the window. The same pure logic backs both.
+//
+//  SECTION SELECTION IS A BINDING, not private state: Today's cards navigate
+//  ("3 reviews due" → the Review section), which requires a child to be able to
+//  drive the shell's selection. It was `@State private` when nothing could
+//  navigate.
 //
 //  AI features (§3.5): the sidebar chat is a toggleable right-hand column at THIS
 //  level, not a per-tab view, so it stays open across any section. Deliberately an
-//  `HSplitView` (mirroring NotesView's own list/detail split), NOT SwiftUI's
+//  `HSplitView` (mirroring the Library's own list/detail split), NOT SwiftUI's
 //  `.inspector` — `.inspector` grows the WINDOW by the panel's width when there
 //  isn't slack to give up, which reads as "the window just got bigger" rather than
 //  spec §3.5's "toggles open alongside whatever else is on screen, doesn't take
@@ -23,15 +33,30 @@ struct RootView: View {
     @State private var selection: AppSection? = .today
     @State private var isChatVisible = false
 
+    @Query(sort: \Deadline.dueDate) private var deadlines: [Deadline]
+    @Query(sort: \Topic.nextReviewDate) private var topics: [Topic]
+
+    /// Deadlines due today or already overdue — the same set Today's card shows.
+    private var deadlineBadgeCount: Int {
+        DeadlineListLogic.dueTodayOrOverdue(deadlines.map(DeadlineSnapshot.init), now: .now).count
+    }
+
+    private var reviewBadgeCount: Int {
+        ReviewQueueLogic.dueTopics(topics.map(ReviewTopicSnapshot.init), now: .now).count
+    }
+
+    /// Whether anything in the due set is actually past its due date — drives
+    /// whether the Deadlines badge reads as urgent or merely informational.
+    private var hasOverdue: Bool {
+        let snapshots = deadlines.map(DeadlineSnapshot.init)
+        return DeadlineListLogic.dueTodayOrOverdue(snapshots, now: .now)
+            .contains { DeadlineListLogic.isOverdue($0, now: .now) }
+    }
+
     var body: some View {
         HSplitView {
             NavigationSplitView {
-                List(AppSection.allCases, selection: $selection) { section in
-                    Label(section.title, systemImage: section.systemImage)
-                        .tag(section)
-                }
-                .navigationTitle("Cadence")
-                .navigationSplitViewColumnWidth(min: 200, ideal: 220)
+                sidebar
             } detail: {
                 detail(for: selection ?? .today)
                     .toolbar {
@@ -41,7 +66,16 @@ struct RootView: View {
                             } label: {
                                 Label("AI Chat", systemImage: "bubble.left.and.text.bubble.right")
                             }
-                            .help("Toggle the AI chat panel")
+                            // The toggle carried no indication of its own state —
+                            // the only way to know the panel was open was to look
+                            // for the panel.
+                            .background(
+                                RoundedRectangle(cornerRadius: CadenceRadius.control, style: .continuous)
+                                    .fill(isChatVisible ? CadenceColor.accentWash : Color.clear)
+                            )
+                            .help(isChatVisible ? "Hide the AI chat panel" : "Show the AI chat panel")
+                            .accessibilityLabel("AI Chat")
+                            .accessibilityValue(isChatVisible ? "Shown" : "Hidden")
                         }
                     }
             }
@@ -49,12 +83,45 @@ struct RootView: View {
             .layoutPriority(1)
 
             if isChatVisible {
-                SidebarChatView()
-                    .frame(minWidth: 280, idealWidth: 320, maxWidth: 480)
+                SidebarChatView(onClose: { isChatVisible = false })
+                    .frame(minWidth: 300, idealWidth: 340, maxWidth: 480)
                     .overlay(alignment: .leading) {
                         CadenceColor.borderStrong
                             .frame(width: 1)
                     }
+                    .transition(.move(edge: .trailing))
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: isChatVisible)
+    }
+
+    private var sidebar: some View {
+        List(selection: $selection) {
+            ForEach(SidebarGroup.allCases) { group in
+                Section(group.title) {
+                    ForEach(group.sections) { section in
+                        sidebarRow(section).tag(section)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Cadence")
+        .navigationSplitViewColumnWidth(min: 200, ideal: 220)
+    }
+
+    private func sidebarRow(_ section: AppSection) -> some View {
+        HStack(spacing: CadenceSpacing.sm) {
+            Label(section.title, systemImage: section.systemImage)
+            Spacer(minLength: CadenceSpacing.xs)
+            switch section {
+            case .deadlines where deadlineBadgeCount > 0:
+                CountBadge(count: deadlineBadgeCount, status: hasOverdue ? .danger : .warning)
+                    .accessibilityLabel("^[\(deadlineBadgeCount) deadline](inflect: true) due")
+            case .review where reviewBadgeCount > 0:
+                CountBadge(count: reviewBadgeCount, status: .info)
+                    .accessibilityLabel("^[\(reviewBadgeCount) review](inflect: true) due")
+            default:
+                EmptyView()
             }
         }
     }
@@ -62,15 +129,13 @@ struct RootView: View {
     @ViewBuilder
     private func detail(for section: AppSection) -> some View {
         switch section {
-        case .today: TodayView()
+        case .today: TodayView(selection: $selection)
         case .schedule: ScheduleView()
         case .deadlines: DeadlinesView()
         case .resources: ResourcesView()
-        case .notes: NotesView()
-        case .search: SearchView()
+        case .library: LibraryView()
         case .review: ReviewView()
         case .analytics: AnalyticsView()
-        case .settings: SettingsView()
         }
     }
 }

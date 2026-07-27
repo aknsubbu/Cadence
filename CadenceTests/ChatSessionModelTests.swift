@@ -11,6 +11,7 @@
 
 @testable import Cadence
 import Foundation
+import SwiftData
 import Testing
 
 @MainActor
@@ -185,6 +186,48 @@ struct ChatSessionModelTests {
         let beforeNextHeader = try #require(content.range(of: "## Notes relevant to this question")).lowerBound
         #expect(content[afterHeader ..< beforeNextHeader].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
+
+    // MARK: - Tool loop (Tier 3)
+
+    @Test func writeToolProposalSurfacesViaCallbackAndAppendsNoAssistantTurn() async throws {
+        let session = ChatSessionModel()
+        let client = FakeChatCompletionClient(outcomes: [
+            .toolCalls([ToolCall(id: "c1", name: "propose_add_deadline", argumentsJSON: "{}")]),
+        ])
+        let container = try PersistenceController.makeContainer(inMemory: true, storeNamePrefix: "SessionToolTest-\(UUID().uuidString)")
+        let context = CoachToolContext(modelContext: container.mainContext)
+        var surfaced: [PendingWrite] = []
+
+        await session.send(
+            "add a deadline",
+            chatClient: client,
+            tools: [StubWriteTool()],
+            toolContext: context,
+            onPendingWrites: { surfaced = $0 }
+        ) { _ in [] }
+
+        #expect(surfaced.count == 1)
+        #expect(surfaced.first?.kind == .addDeadline)
+        // Only the user turn is visible — the proposal goes to the review gate, not the transcript.
+        #expect(session.turns.count == 1)
+        #expect(session.turns.first?.role == .user)
+    }
+}
+
+/// A write tool for exercising `ChatSessionModel`'s pending-write surfacing.
+private struct StubWriteTool: CoachTool {
+    let name = "propose_add_deadline"
+    var spec: ToolSpec {
+        ToolSpec(name: name, description: "drafts a deadline", parametersJSONSchema: "{}")
+    }
+
+    var requiresConfirmation: Bool {
+        true
+    }
+
+    func run(argumentsJSON _: String, context _: CoachToolContext) async throws -> CoachToolResult {
+        .pendingWrite(PendingWrite(kind: .addDeadline, payloadJSON: "{}", summary: "Add deadline"))
+    }
 }
 
 /// A `ChatCompletionClient` that always throws, for exercising the generation-failure
@@ -196,7 +239,11 @@ private struct ThrowingChatCompletionClient: ChatCompletionClient {
         }
     }
 
-    func complete(messages _: [ChatMessage], temperature _: Double?) async throws -> String {
+    func complete(
+        messages _: [ChatMessage],
+        tools _: [ToolSpec],
+        temperature _: Double?
+    ) async throws -> ChatCompletionOutcome {
         throw SimulatedFailure()
     }
 }
@@ -207,7 +254,11 @@ private struct ThrowingChatCompletionClient: ChatCompletionClient {
 private struct RateLimitedChatCompletionClient: ChatCompletionClient {
     let retryAfterSeconds: Double?
 
-    func complete(messages _: [ChatMessage], temperature _: Double?) async throws -> String {
+    func complete(
+        messages _: [ChatMessage],
+        tools _: [ToolSpec],
+        temperature _: Double?
+    ) async throws -> ChatCompletionOutcome {
         throw OpenAICompatibleChatClient.ClientError.rateLimited(retryAfterSeconds: retryAfterSeconds)
     }
 }

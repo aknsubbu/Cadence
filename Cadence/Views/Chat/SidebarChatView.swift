@@ -12,9 +12,9 @@
 //
 //  Retrieval goes through `NotesIndexModel.hybridSearch` — the same hybrid retrieval
 //  the Search tab uses, fed into the prompt here instead of shown as results.
-//  Generation goes through a locally-constructed `OpenAICompatibleChatClient`, read
-//  from `AIModelSettingsStore` (provider + endpoint + model + BYOK API key) each time
-//  — the chat client isn't environment-injected app-wide (see ChatCompletionClient.
+//  Generation goes through a locally-constructed `RotatingAPIKeyChatClient`, read from
+//  `AIModelSettingsStore` (provider + endpoint + model + ordered BYOK API keys) each
+//  time — the chat client isn't environment-injected app-wide (see ChatCompletionClient.
 //  swift's header), so every consumer builds its own from the same config, mirroring
 //  `AIModelSettingsSection`.
 //
@@ -22,9 +22,16 @@
 //  other than .available" — `.unknown`/`.checking` are normal transient states before
 //  the app's launch-time refresh completes and shouldn't render as a broken feature.
 //
-//  READ-ONLY: this view has no write path into the vault. Citation chips only ever
-//  open a note in Obsidian (an external app, via a plain `obsidian://` deep link) —
-//  they never touch the vault themselves.
+//  WRITES ARE GATED, NOT ABSENT. This header used to claim the view was read-only
+//  with "no write path into the vault" — that stopped being true when the Cadence
+//  Coach tool loop landed and was never updated. The accurate contract: the model
+//  can PROPOSE writes, which arrive via `send`'s `onPendingWrites` callback and
+//  render as `PendingWriteReviewCard`s. Nothing reaches disk or SwiftData until the
+//  user clicks Approve, at which point `PendingWriteExecutor.apply` performs the
+//  real write through the existing File/Version layers (spec §5's propose → review
+//  → commit gate). Rejecting discards a draft that was never persisted in the first
+//  place. Citation chips remain read-only — they only open a note in Obsidian via a
+//  plain `obsidian://` deep link.
 //
 
 import AppKit
@@ -32,9 +39,16 @@ import SwiftData
 import SwiftUI
 
 struct SidebarChatView: View {
+    /// Dismisses the panel. The panel previously had no chrome of its own, so the
+    /// only way to close it was to find the toggle back in the main toolbar.
+    var onClose: () -> Void = {}
+
     @Environment(NotesIndexModel.self) private var notesIndex
     @Environment(AIAvailabilityManager.self) private var availability
     @Environment(VaultManager.self) private var vaultManager
+    @Environment(CalendarSyncManager.self) private var calendarSyncManager
+    @Environment(VaultChangePublisher.self) private var changePublisher
+    @Environment(\.modelContext) private var modelContext
 
     @Query(sort: \Course.code) private var courses: [Course]
     @Query(sort: \Deadline.dueDate) private var deadlines: [Deadline]
@@ -42,15 +56,48 @@ struct SidebarChatView: View {
 
     @State private var session = ChatSessionModel()
     @State private var inputText = ""
+    /// Drafts awaiting the propose → review → commit gate (spec §5), surfaced by
+    /// `ChatSessionModel.send`'s `onPendingWrites` callback. Rendered as review cards
+    /// appended after the transcript (the loop always stops on a proposal, so they're
+    /// always chronologically last) and removed once the user acts on them.
+    @State private var pendingWrites: [PendingWrite] = []
+    /// Set when `PendingWriteExecutor.apply` throws on Approve — surfaced as a plain
+    /// inline banner rather than silently dropping the card, since a failed write must
+    /// stay visible to the user (spec §5: nothing the AI does should be invisible).
+    @State private var actionError: String?
 
     private let aiSettings = AIModelSettingsStore()
     private let obsidianStore = ObsidianSettingsStore()
+    private let webResearchStore = WebResearchSettingsStore()
+
+    /// The full Cadence Coach tool menu (spec §4): B1's vault/SwiftData tools plus the
+    /// opt-in web-research tools, which contribute nothing when their Settings toggle is
+    /// off (`WebResearchTools.availableTools` returns `[]` in that case).
+    private var coachTools: [CoachTool] {
+        CoachToolRegistry.buildDefault() + WebResearchTools.availableTools(store: webResearchStore)
+    }
+
+    @MainActor
+    private var coachToolContext: CoachToolContext {
+        CoachToolContext.live(
+            modelContext: modelContext,
+            vaultManager: vaultManager,
+            notesIndex: notesIndex,
+            calendarSyncManager: calendarSyncManager,
+            changePublisher: changePublisher
+        )
+    }
 
     var body: some View {
         VStack(spacing: 0) {
+            panelHeader
+
             if case let .unavailable(reason) = availability.state {
                 unavailableState(reason: reason)
             } else {
+                if let actionError {
+                    actionErrorBanner(actionError)
+                }
                 messageList
                 Divider()
                 inputBar
@@ -66,13 +113,82 @@ struct SidebarChatView: View {
         }
     }
 
+    // MARK: - Panel header
+
+    /// Title, live provider status, clear, and close. A docked panel needs its own
+    /// chrome — without it there was no indication of which model was answering, no
+    /// way to start a fresh conversation, and no close control on the panel itself.
+    private var panelHeader: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: CadenceSpacing.sm) {
+                Image(systemName: "bubble.left.and.text.bubble.right")
+                    .foregroundStyle(CadenceColor.accent)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Coach")
+                        .font(CadenceFont.cardTitle)
+                        .foregroundStyle(CadenceColor.textPrimary)
+                    Text(providerStatusText)
+                        .font(CadenceFont.dense)
+                        .foregroundStyle(providerStatusColor)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 0)
+
+                Button {
+                    session.reset()
+                    pendingWrites.removeAll()
+                    actionError = nil
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(CadenceColor.textTertiary)
+                .disabled((session.turns.isEmpty && pendingWrites.isEmpty) || session.isResponding)
+                .help("Start a new conversation")
+                .accessibilityLabel("New conversation")
+
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(CadenceColor.textTertiary)
+                .help("Close the chat panel")
+                .accessibilityLabel("Close chat panel")
+            }
+            .padding(.horizontal, CadenceSpacing.md)
+            .padding(.vertical, CadenceSpacing.sm)
+
+            CadenceDivider()
+        }
+    }
+
+    private var providerStatusText: String {
+        switch availability.state {
+        case .available: aiSettings.currentChatConfig().model
+        case .checking: "Checking…"
+        case .unknown: aiSettings.provider.displayName
+        case .unavailable: "\(aiSettings.provider.displayName) unreachable"
+        }
+    }
+
+    private var providerStatusColor: Color {
+        switch availability.state {
+        case .available: CadenceColor.textTertiary
+        case .checking, .unknown: CadenceColor.textQuaternary
+        case .unavailable: CadenceColor.warning
+        }
+    }
+
     // MARK: - Unavailable state
 
     private func unavailableState(reason: String) -> some View {
         VStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.largeTitle)
-                .foregroundStyle(.orange)
+                .foregroundStyle(CadenceColor.warning)
             Text("\(aiSettings.provider.displayName) isn't reachable")
                 .font(.headline)
             Text(reason)
@@ -91,28 +207,67 @@ struct SidebarChatView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// A failed `PendingWrite` apply (see `approve(_:)`) — dismissable, since the card
+    /// itself stays visible and retryable; this is just the "something went wrong" notice.
+    private func actionErrorBanner(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(CadenceColor.warning)
+            Text(message)
+                .font(.footnote)
+                .textSelection(.enabled)
+            Spacer(minLength: 0)
+            Button {
+                actionError = nil
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(10)
+        .background(CadenceColor.surfaceCard, in: RoundedRectangle(cornerRadius: CadenceRadius.control, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+    }
+
     // MARK: - Message list
 
     private var messageList: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    if session.turns.isEmpty {
+                    if session.turns.isEmpty, pendingWrites.isEmpty {
                         emptyState
                     }
                     ForEach(session.turns) { turn in
                         turnRow(turn)
                             .id(turn.id)
                     }
+                    ForEach(pendingWrites) { write in
+                        PendingWriteReviewCard(
+                            write: write,
+                            onApprove: { approve(write) },
+                            onReject: { reject(write) }
+                        )
+                        .id(write.id)
+                    }
                 }
                 .padding(12)
             }
             .onChange(of: session.turns.count) { _, _ in
-                if let last = session.turns.last {
-                    withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
-                }
+                scrollToBottom(proxy)
+            }
+            .onChange(of: pendingWrites.count) { _, _ in
+                scrollToBottom(proxy)
             }
         }
+    }
+
+    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        let lastID = pendingWrites.last?.id ?? session.turns.last?.id
+        guard let lastID else { return }
+        withAnimation { proxy.scrollTo(lastID, anchor: .bottom) }
     }
 
     private var emptyState: some View {
@@ -128,33 +283,103 @@ struct SidebarChatView: View {
         .padding(.top, 40)
     }
 
+    /// One transcript turn.
+    ///
+    /// The assistant side previously had NO container of its own — a bare
+    /// markdown block sitting directly on the panel ground. With several turns on
+    /// screen there was nothing marking where one answer ended and the next
+    /// question began; long replies ran together. Both roles are now visually
+    /// bounded, and the two are deliberately asymmetric (tinted right-aligned
+    /// bubble vs. full-width surface) so the speaker is obvious at a glance.
     @ViewBuilder
     private func turnRow(_ turn: ChatSessionModel.ChatTurn) -> some View {
         switch turn.role {
         case .user:
             HStack {
-                Spacer(minLength: 40)
+                Spacer(minLength: 32)
                 Text(turn.content)
+                    .font(CadenceFont.body)
+                    .foregroundStyle(CadenceColor.textPrimary)
                     .textSelection(.enabled)
-                    .padding(10)
+                    .padding(.horizontal, CadenceSpacing.md)
+                    .padding(.vertical, CadenceSpacing.sm)
                     .background(
-                        CadenceColor.surfaceCard,
+                        CadenceColor.accentWash,
                         in: RoundedRectangle(cornerRadius: CadenceRadius.block, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: CadenceRadius.block, style: .continuous)
+                            .strokeBorder(CadenceColor.accent.opacity(0.25))
                     )
             }
 
         case .assistant:
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: CadenceSpacing.sm) {
+                if !turn.activity.isEmpty {
+                    activityChips(turn.activity)
+                }
                 MarkdownContentView(markdown: turn.content)
+                    .font(CadenceFont.body)
+                    .foregroundStyle(CadenceColor.textPrimary)
                     .textSelection(.enabled)
                 if !turn.citations.isEmpty {
                     citationChips(turn.citations)
                 }
+                copyButton(for: turn.content)
             }
+            .padding(.horizontal, CadenceSpacing.md)
+            .padding(.vertical, CadenceSpacing.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                CadenceColor.surfaceCard,
+                in: RoundedRectangle(cornerRadius: CadenceRadius.block, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: CadenceRadius.block, style: .continuous)
+                    .strokeBorder(CadenceColor.border)
+            )
 
-        case .system:
+        case .system, .tool:
+            // Neither ever lands in `turns` — system is the prompt, tool results live
+            // inside the Coach loop, not the visible transcript.
             EmptyView()
+        }
+    }
+
+    /// Copy an answer out. A chat response is frequently the thing you actually
+    /// want to paste into a note, and selecting rendered markdown by hand is
+    /// fiddly.
+    private func copyButton(for text: String) -> some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        } label: {
+            Label("Copy", systemImage: "doc.on.doc")
+                .font(CadenceFont.dense)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(CadenceColor.textTertiary)
+        .help("Copy this answer")
+    }
+
+    /// Subdued, non-interactive row of tool-call activity (e.g. "Searched notes for
+    /// backprop") that ran before this assistant turn — same visual slot family as
+    /// `citationChips` below, but plain text rather than buttons since there's nothing to
+    /// tap through to. Currently never populated (`ChatTurn.activity` has no producer
+    /// yet — see its header); the render path exists so activity shows up as soon as one
+    /// does.
+    private func activityChips(_ activity: [String]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(activity, id: \.self) { item in
+                    Text(item)
+                        .font(.caption2)
+                        .foregroundStyle(CadenceColor.textTertiary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(CadenceColor.surfaceCard, in: Capsule())
+                }
+            }
         }
     }
 
@@ -174,25 +399,55 @@ struct SidebarChatView: View {
 
     // MARK: - Input
 
+    /// The composer. `.roundedBorder` was the only rounded-border text field in
+    /// the app, so the panel's most-used control was also its most off-theme one.
     private var inputBar: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Ask a question…", text: $inputText, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .lineLimit(1 ... 4)
+        HStack(alignment: .bottom, spacing: CadenceSpacing.sm) {
+            TextField("Ask about your notes…", text: $inputText, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(CadenceFont.body)
+                .lineLimit(1 ... 5)
+                .padding(.horizontal, CadenceSpacing.md)
+                .padding(.vertical, CadenceSpacing.sm)
+                .background(
+                    RoundedRectangle(cornerRadius: CadenceRadius.control, style: .continuous)
+                        .fill(CadenceColor.surfaceCard)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: CadenceRadius.control, style: .continuous)
+                        .strokeBorder(CadenceColor.border)
+                )
                 .onSubmit(sendCurrentInput)
+
             Button {
                 sendCurrentInput()
             } label: {
-                if session.isResponding {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Image(systemName: "arrow.up.circle.fill")
+                Group {
+                    if session.isResponding {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(canSend ? CadenceColor.textPrimary : CadenceColor.textQuaternary)
+                    }
                 }
+                .frame(width: 30, height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: CadenceRadius.control, style: .continuous)
+                        .fill(canSend ? CadenceColor.accent : CadenceColor.surfaceCardHover)
+                )
+                .contentShape(Rectangle())
             }
-            .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session.isResponding)
+            .buttonStyle(.plain)
+            .disabled(!canSend)
+            .help("Send")
+            .accessibilityLabel("Send message")
         }
-        .padding(12)
+        .padding(CadenceSpacing.md)
+    }
+
+    private var canSend: Bool {
+        !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !session.isResponding
     }
 
     // MARK: - Actions
@@ -201,10 +456,11 @@ struct SidebarChatView: View {
         let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         let chatConfig = aiSettings.currentChatConfig()
         guard !text.isEmpty, !session.isResponding,
-              let chatClient = try? OpenAICompatibleChatClient(
+              let chatClient = try? RotatingAPIKeyChatClient(
                   endpoint: chatConfig.endpoint,
                   model: chatConfig.model,
-                  apiKey: chatConfig.apiKey
+                  provider: aiSettings.provider,
+                  apiKeys: chatConfig.apiKeys
               )
         else { return }
         inputText = ""
@@ -215,11 +471,46 @@ struct SidebarChatView: View {
             topics: topics.map(ReviewTopicSnapshot.init),
             now: .now
         )
+        let tools = coachTools
+        let toolContext = coachToolContext
         Task {
-            await session.send(text, chatClient: chatClient, vaultContext: vaultContext) { query in
+            await session.send(
+                text,
+                chatClient: chatClient,
+                vaultContext: vaultContext,
+                tools: tools,
+                toolContext: toolContext,
+                onPendingWrites: { writes in
+                    pendingWrites.append(contentsOf: writes)
+                }
+            ) { query in
                 try await notesIndex.hybridSearch(query: query, filters: .init())
             }
         }
+    }
+
+    /// Applies the draft through `PendingWriteExecutor` — the real file write / SwiftData
+    /// insert through the existing File/Version layers, then whatever debounced git commit
+    /// that write triggers (spec §3.12) — and only removes the card once that succeeds. A
+    /// failing apply leaves the card in place and surfaces `actionError` rather than
+    /// silently discarding a write the user approved.
+    private func approve(_ write: PendingWrite) {
+        let context = coachToolContext
+        Task {
+            do {
+                try await PendingWriteExecutor.apply(write, context: context)
+                pendingWrites.removeAll { $0.id == write.id }
+            } catch {
+                actionError = "Couldn't apply \"\(write.summary)\": \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Rejecting never touched disk/SwiftData in the first place (the draft was never
+    /// inserted into a `ModelContext` — see `PendingWrite.swift`'s header), so discarding
+    /// the card from view is the entire action.
+    private func reject(_ write: PendingWrite) {
+        pendingWrites.removeAll { $0.id == write.id }
     }
 
     private func openInObsidian(_ group: HybridSearchService.ResultGroup) {

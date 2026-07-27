@@ -4,13 +4,34 @@
 //
 //  Sprint 8 (spec §3.9): per-course analytics — topics logged, reviews completed,
 //  deadlines hit vs. late vs. missed vs. pending. "Simple bar-style breakdown, not
-//  gamified": plain horizontal bars sized by count, no streaks/scores. Live `Course`/
-//  `Deadline`/`Topic` rows come from @Query and are mapped to the same Sendable
-//  snapshots used elsewhere (TodayView, ReviewView); `reviews.jsonl` is read through
-//  `ReviewEventLog` off the query layer since it isn't SwiftData-backed. All math
-//  itself is the pure `CourseAnalytics` aggregator.
+//  gamified": plain counts, no streaks or scores. Live `Course`/`Deadline`/`Topic`
+//  rows come from @Query and are mapped to the same Sendable snapshots used
+//  elsewhere; `reviews.jsonl` is read through `ReviewEventLog` off the query layer
+//  since it isn't SwiftData-backed. All math is the pure `CourseAnalytics`
+//  aggregator.
+//
+//  TWO ENCODING FIXES over the original:
+//
+//  1. ONE AXIS PER MEASURE. Every metric — topics logged, reviews completed, and
+//     each deadline outcome — was drawn as a bar against ONE shared maximum. That
+//     silently invited comparing "14 reviews" to "3 deadlines" as if they were the
+//     same quantity. Activity counts are headline numbers now (stat tiles); only
+//     the deadline outcomes, which genuinely share a denominator, are a chart.
+//
+//  2. MISSED AND PENDING WERE THE SAME GRAY. Two different outcomes rendered
+//     identically, so the chart couldn't distinguish "I blew the deadline" from
+//     "it hasn't happened yet". Each outcome now carries its own status role.
+//
+//  COLOR-VISION NOTE — deliberate, please don't "fix" this by eyeballing:
+//  hit/late/missed is a traffic-light scale, and green↔amber sits at ΔE ~5 under
+//  deuteranopia (measured, not guessed). Traffic-light semantics are worth keeping
+//  because they're instantly readable for most users, so identity here is carried
+//  by TEXT AND SHAPE first: every outcome is direct-labeled with its name, its
+//  count, and its own status symbol. Color is redundant reinforcement, never the
+//  only channel — which is the standing rule for reserved status colors.
 //
 
+import Charts
 import SwiftData
 import SwiftUI
 
@@ -42,6 +63,7 @@ struct AnalyticsView: View {
 
     var body: some View {
         content
+            .background(CadenceColor.ground)
             .navigationTitle("Analytics")
             .task(id: selectedCourse?.code) {
                 await loadReviewEvents()
@@ -58,10 +80,14 @@ struct AnalyticsView: View {
             )
         } else {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    coursePicker
+                VStack(alignment: .leading, spacing: CadenceSpacing.xl) {
+                    ScreenHeader(title: "Analytics", subtitle: "Plain counts — nothing scored or ranked.") {
+                        coursePicker
+                    }
+
                     if let result, hasAnyData(result) {
-                        analyticsCard(result)
+                        statTiles(result)
+                        deadlineOutcomesCard(result)
                     } else {
                         EmptyStateView(
                             icon: "chart.bar.xaxis",
@@ -71,7 +97,8 @@ struct AnalyticsView: View {
                         .frame(maxWidth: .infinity, minHeight: 240)
                     }
                 }
-                .padding(24)
+                .padding(CadenceSpacing.xl)
+                .frame(maxWidth: 820, alignment: .leading)
             }
         }
     }
@@ -95,72 +122,112 @@ struct AnalyticsView: View {
             }
         }
         .pickerStyle(.menu)
-        .frame(maxWidth: 320, alignment: .leading)
+        .fixedSize()
         .labelsHidden()
     }
 
-    // MARK: - Analytics card
+    // MARK: - Stat tiles
 
-    private func analyticsCard(_ result: CourseAnalyticsResult) -> some View {
-        let maxValue = max(1, [
-            result.topicsLogged,
-            result.reviewsCompleted,
-            result.deadlinesHit,
-            result.deadlinesLate,
-            result.deadlinesOnTimeUnknown,
-            result.deadlinesMissed,
-            result.deadlinesPending,
-        ].max() ?? 1)
+    /// Headline counts. These are single numbers, not comparisons — a bar of
+    /// length 14 against an unrelated maximum said less than the number itself.
+    private func statTiles(_ result: CourseAnalyticsResult) -> some View {
+        HStack(spacing: CadenceSpacing.lg) {
+            StatTile(label: "Topics Logged", value: result.topicsLogged, icon: "brain.head.profile")
+            StatTile(label: "Reviews Completed", value: result.reviewsCompleted, icon: "checkmark.circle")
+            StatTile(label: "Deadlines Tracked", value: result.totalDeadlines, icon: "checklist")
+        }
+    }
 
-        return VStack(alignment: .leading, spacing: 0) {
-            header
+    // MARK: - Deadline outcomes
 
-            Rectangle().fill(CadenceColor.border).frame(height: 1)
+    private func deadlineOutcomesCard(_ result: CourseAnalyticsResult) -> some View {
+        let outcomes = DeadlineOutcome.all(from: result)
+        let total = outcomes.reduce(0) { $0 + $1.count }
 
-            VStack(alignment: .leading, spacing: 12) {
-                sectionLabel("Activity")
-                AnalyticsBarRow(label: "Topics Logged", value: result.topicsLogged, maxValue: maxValue, color: CadenceColor.accent)
-                AnalyticsBarRow(label: "Reviews Completed", value: result.reviewsCompleted, maxValue: maxValue, color: CadenceColor.accent)
+        return CadenceCard(padded: false) {
+            CardHeader(title: "Deadline Outcomes", icon: "checklist") {
+                Text("^[\(total) deadline](inflect: true)")
+                    .font(CadenceFont.caption)
+                    .foregroundStyle(CadenceColor.textTertiary)
+            }
 
-                sectionLabel("Deadlines")
-                    .padding(.top, 6)
-                AnalyticsBarRow(label: "Hit", value: result.deadlinesHit, maxValue: maxValue, color: CadenceColor.accent)
-                AnalyticsBarRow(label: "Late", value: result.deadlinesLate, maxValue: maxValue, color: CadenceColor.accentHover)
-                AnalyticsBarRow(label: "Missed", value: result.deadlinesMissed, maxValue: maxValue, color: CadenceColor.textTertiary)
-                AnalyticsBarRow(label: "Pending", value: result.deadlinesPending, maxValue: maxValue, color: CadenceColor.textTertiary)
-                if result.deadlinesOnTimeUnknown > 0 {
-                    AnalyticsBarRow(label: "Completed (Unknown)", value: result.deadlinesOnTimeUnknown, maxValue: maxValue, color: CadenceColor.textTertiary)
+            if total == 0 {
+                Text("No deadlines tracked for this course yet.")
+                    .font(CadenceFont.body)
+                    .foregroundStyle(CadenceColor.textTertiary)
+                    .padding(CadenceSpacing.lg)
+            } else {
+                VStack(alignment: .leading, spacing: CadenceSpacing.lg) {
+                    compositionBar(outcomes, total: total)
+                    outcomeChart(outcomes)
+                }
+                .padding(CadenceSpacing.lg)
+            }
+        }
+    }
+
+    /// A single 100%-wide strip showing the split at a glance, with a 2px surface
+    /// gap between segments so adjacent fills never blend into one another.
+    private func compositionBar(_ outcomes: [DeadlineOutcome], total: Int) -> some View {
+        GeometryReader { proxy in
+            HStack(spacing: 2) {
+                ForEach(outcomes.filter { $0.count > 0 }) { outcome in
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(outcome.status.color)
+                        .frame(width: max(2, proxy.size.width * CGFloat(outcome.count) / CGFloat(total)))
                 }
             }
-            .padding(18)
         }
-        .background(
-            RoundedRectangle(cornerRadius: CadenceRadius.card, style: .continuous)
-                .fill(CadenceColor.surfaceCard)
+        .frame(height: 10)
+        .accessibilityElement()
+        .accessibilityLabel("Deadline composition")
+        .accessibilityValue(
+            outcomes.filter { $0.count > 0 }
+                .map { "\($0.label) \($0.count)" }
+                .joined(separator: ", ")
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: CadenceRadius.card, style: .continuous)
-                .strokeBorder(CadenceColor.border)
-        )
-        .frame(maxWidth: 640, alignment: .leading)
     }
 
-    private var header: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "chart.bar.xaxis")
-                .foregroundStyle(CadenceColor.textTertiary)
-            Text("Course Breakdown")
-                .font(.system(.subheadline, design: .default, weight: .bold))
-                .foregroundStyle(CadenceColor.textSecondary)
+    /// One directly-labeled row per outcome, on the deadline total's own scale.
+    private func outcomeChart(_ outcomes: [DeadlineOutcome]) -> some View {
+        Chart(outcomes) { outcome in
+            BarMark(
+                x: .value("Count", outcome.count),
+                y: .value("Outcome", outcome.label)
+            )
+            .foregroundStyle(outcome.status.color)
+            .cornerRadius(4)
+            .annotation(position: .trailing, alignment: .leading) {
+                Text("\(outcome.count)")
+                    .font(CadenceFont.metric)
+                    .monospacedDigit()
+                    // Values wear text tokens, never the series color.
+                    .foregroundStyle(CadenceColor.textSecondary)
+            }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
-    }
-
-    private func sectionLabel(_ text: String) -> some View {
-        Text(text.uppercased())
-            .font(.system(.caption2, weight: .bold))
-            .foregroundStyle(CadenceColor.textTertiary)
+        .chartXAxis {
+            AxisMarks { _ in
+                AxisGridLine().foregroundStyle(CadenceColor.border)
+                AxisValueLabel().foregroundStyle(CadenceColor.textTertiary)
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .leading) { value in
+                AxisValueLabel {
+                    if let label = value.as(String.self),
+                       let outcome = outcomes.first(where: { $0.label == label })
+                    {
+                        // The status symbol travels with the label, so the row is
+                        // identifiable without relying on the bar's hue.
+                        Label(label, systemImage: outcome.status.symbol)
+                            .font(CadenceFont.caption)
+                            .foregroundStyle(CadenceColor.textSecondary)
+                    }
+                }
+            }
+        }
+        .chartLegend(.hidden)
+        .frame(height: CGFloat(outcomes.count) * 34 + 30)
     }
 
     // MARK: - Data loading
@@ -177,43 +244,65 @@ struct AnalyticsView: View {
     }
 }
 
-/// One metric: a label, a horizontal bar sized relative to `maxValue`, and the raw
-/// count. Purely descriptive — no gamified scoring.
-private struct AnalyticsBarRow: View {
+/// One deadline outcome bucket, with the status role that gives it both a color
+/// and a distinct symbol.
+private struct DeadlineOutcome: Identifiable {
     let label: String
-    let value: Int
-    let maxValue: Int
-    let color: Color
+    let count: Int
+    let status: CadenceStatus
 
-    var body: some View {
-        HStack(spacing: 12) {
-            Text(label)
-                .font(.subheadline)
-                .foregroundStyle(CadenceColor.textSecondary)
-                .frame(width: 150, alignment: .leading)
-
-            GeometryReader { proxy in
-                RoundedRectangle(cornerRadius: CadenceRadius.control, style: .continuous)
-                    .fill(CadenceColor.surfaceCardHover)
-                    .overlay(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: CadenceRadius.control, style: .continuous)
-                            .fill(color)
-                            .frame(width: barWidth(in: proxy.size.width))
-                    }
-            }
-            .frame(height: 16)
-
-            Text("\(value)")
-                .font(.system(.caption, weight: .semibold))
-                .foregroundStyle(CadenceColor.textPrimary)
-                .frame(width: 28, alignment: .trailing)
-        }
+    var id: String {
+        label
     }
 
-    private func barWidth(in totalWidth: CGFloat) -> CGFloat {
-        guard maxValue > 0, value > 0 else { return 0 }
-        let fraction = CGFloat(value) / CGFloat(maxValue)
-        return max(4, totalWidth * fraction)
+    static func all(from result: CourseAnalyticsResult) -> [DeadlineOutcome] {
+        var outcomes: [DeadlineOutcome] = [
+            DeadlineOutcome(label: "Hit", count: result.deadlinesHit, status: .success),
+            DeadlineOutcome(label: "Late", count: result.deadlinesLate, status: .warning),
+            DeadlineOutcome(label: "Missed", count: result.deadlinesMissed, status: .danger),
+            // Was the same gray as "Missed" — a pending deadline is not a failure.
+            DeadlineOutcome(label: "Pending", count: result.deadlinesPending, status: .info),
+        ]
+        if result.deadlinesOnTimeUnknown > 0 {
+            outcomes.append(
+                DeadlineOutcome(
+                    label: "Completed (date unknown)",
+                    count: result.deadlinesOnTimeUnknown,
+                    status: .neutral
+                )
+            )
+        }
+        return outcomes
+    }
+}
+
+/// A headline count. Deliberately not a bar — there's nothing to compare it
+/// against, and giving it a bar implied a scale it doesn't have.
+private struct StatTile: View {
+    let label: String
+    let value: Int
+    let icon: String
+
+    var body: some View {
+        CadenceCard {
+            VStack(alignment: .leading, spacing: CadenceSpacing.sm) {
+                HStack(spacing: CadenceSpacing.xs) {
+                    Image(systemName: icon)
+                        .font(.caption)
+                        .foregroundStyle(CadenceColor.textTertiary)
+                        .accessibilityHidden(true)
+                    Text(label)
+                        .font(CadenceFont.caption)
+                        .foregroundStyle(CadenceColor.textSecondary)
+                }
+                Text("\(value)")
+                    .font(CadenceFont.display)
+                    .monospacedDigit()
+                    .foregroundStyle(CadenceColor.textPrimary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(label): \(value)")
     }
 }
 
@@ -221,4 +310,5 @@ private struct AnalyticsBarRow: View {
     AnalyticsView()
         .environment(VaultManager())
         .modelContainer(for: [Course.self, Deadline.self, Topic.self], inMemory: true)
+        .frame(width: 900, height: 700)
 }

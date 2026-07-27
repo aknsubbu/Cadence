@@ -28,7 +28,7 @@ struct AIModelSettingsStoreTests {
         return (store, {
             cleanupDefaults()
             for provider in AIProvider.allCases {
-                apiKeyStore.setAPIKey(nil, for: provider)
+                apiKeyStore.setAPIKey(nil, for: provider.rawValue)
             }
         })
     }
@@ -42,7 +42,7 @@ struct AIModelSettingsStoreTests {
         #expect(store.chatEndpoint == "http://127.0.0.1:9876")
         #expect(store.chatModel == "")
         #expect(store.embeddingModel == "")
-        #expect(store.apiKey == nil)
+        #expect(store.apiKeys == [])
     }
 
     @Test func providerPersists() throws {
@@ -59,8 +59,8 @@ struct AIModelSettingsStoreTests {
         defer { cleanup() }
 
         store.provider = .oMLX
-        store.apiKey = "should-be-ignored"
-        #expect(store.apiKey == nil)
+        store.apiKeys = ["should-be-ignored"]
+        #expect(store.apiKeys == [])
     }
 
     @Test func cloudProviderAPIKeyRoundTripsThroughKeychain() throws {
@@ -68,8 +68,30 @@ struct AIModelSettingsStoreTests {
         defer { cleanup() }
 
         store.provider = .groq
-        store.apiKey = "gsk_test"
-        #expect(store.apiKey == "gsk_test")
+        store.apiKeys = ["gsk_test"]
+        #expect(store.apiKeys == ["gsk_test"])
+    }
+
+    @Test func multipleKeysRoundTripInOrder() throws {
+        let (store, cleanup) = try makeIsolatedStore()
+        defer { cleanup() }
+
+        // `apiKeys` re-decodes from Keychain on every read (no in-memory caching), so
+        // this exercises the full JSON round trip through the store, not just an
+        // in-memory array reference.
+        store.provider = .groq
+        store.apiKeys = ["gsk_first", "gsk_second", "gsk_third"]
+        #expect(store.apiKeys == ["gsk_first", "gsk_second", "gsk_third"])
+    }
+
+    @Test func settingKeysReplacesThePreviousList() throws {
+        let (store, cleanup) = try makeIsolatedStore()
+        defer { cleanup() }
+
+        store.provider = .groq
+        store.apiKeys = ["gsk_first", "gsk_second"]
+        store.apiKeys = ["gsk_only"]
+        #expect(store.apiKeys == ["gsk_only"])
     }
 
     @Test func switchingProviderReadsThatProvidersOwnKey() throws {
@@ -77,37 +99,37 @@ struct AIModelSettingsStoreTests {
         defer { cleanup() }
 
         store.provider = .groq
-        store.apiKey = "groq-key"
+        store.apiKeys = ["groq-key"]
         store.provider = .openAI
-        store.apiKey = "openai-key"
+        store.apiKeys = ["openai-key"]
 
         store.provider = .groq
-        #expect(store.apiKey == "groq-key")
+        #expect(store.apiKeys == ["groq-key"])
         store.provider = .openAI
-        #expect(store.apiKey == "openai-key")
+        #expect(store.apiKeys == ["openai-key"])
     }
 
-    @Test func currentChatConfigBundlesEndpointModelAndKey() throws {
+    @Test func currentChatConfigBundlesEndpointModelAndKeys() throws {
         let (store, cleanup) = try makeIsolatedStore()
         defer { cleanup() }
 
         store.provider = .groq
         store.chatEndpoint = "https://api.groq.com/openai"
         store.chatModel = "llama-3.1-8b-instant"
-        store.apiKey = "gsk_test"
+        store.apiKeys = ["gsk_test"]
 
         let config = store.currentChatConfig()
         #expect(config.endpoint == "https://api.groq.com/openai")
         #expect(config.model == "llama-3.1-8b-instant")
-        #expect(config.apiKey == "gsk_test")
+        #expect(config.apiKeys == ["gsk_test"])
     }
 
-    @Test func currentChatConfigHasNilKeyForOMLX() throws {
+    @Test func currentChatConfigHasNoKeysForOMLX() throws {
         let (store, cleanup) = try makeIsolatedStore()
         defer { cleanup() }
 
         store.provider = .oMLX
-        #expect(store.currentChatConfig().apiKey == nil)
+        #expect(store.currentChatConfig().apiKeys == [])
     }
 
     @Test func chatEndpointPersists() throws {
