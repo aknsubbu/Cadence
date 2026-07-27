@@ -2,16 +2,25 @@
 //  Theme.swift
 //  Cadence
 //
-//  Swift-side mapping of the design system's dark-mode token set (see
-//  design/styles.css and design/Cadence.dc.html). This is a color/spacing
-//  PALETTE, not a private theme engine — every value maps to a design token,
-//  and controls otherwise stay native (system fonts, native form controls),
-//  per CLAUDE.md's "respect the system's dark appearance" guidance.
+//  The app's design tokens. This started as a Swift-side mapping of the design
+//  system's dark-mode color set (see design/styles.css and design/Cadence.dc.html)
+//  and has grown into the full token set every view is expected to draw from:
+//  color, type, spacing, radius, and interaction states.
 //
-//  Corner-radius note: the design system's readme says "never round a
-//  corner" (--radius-md: 0). That rule is explicitly overridden for this app
-//  (user instruction) — cards, blocks, and buttons use CadenceRadius values
-//  with `.continuous` rounding instead.
+//  RULE: views should not hardcode a hex, a font size, or a raw padding number.
+//  If a value is missing here, add it here rather than inlining it at the call
+//  site — that inlining is exactly what produced the nine different font sizes
+//  and eight different padding values this file was expanded to retire.
+//
+//  Corner-radius note: the design system's readme says "never round a corner"
+//  (--radius-md: 0). That rule is explicitly overridden for this app (user
+//  instruction) — cards, blocks, and buttons use CadenceRadius values with
+//  `.continuous` rounding instead.
+//
+//  Dark-only: the app pins `.preferredColorScheme(.dark)` (spec §3.10). The
+//  tokens below are named semantically rather than literally (`danger`, not
+//  `red`; `surfaceCard`, not `gray12`) so a future light palette is a matter of
+//  swapping values here, not touching call sites.
 //
 
 import SwiftUI
@@ -34,29 +43,117 @@ extension Color {
     }
 }
 
-/// Dark-ground palette lifted from the design mockup's inline styles.
+/// Dark-ground palette lifted from the design mockup's inline styles, plus the
+/// semantic status roles the app needs on top of it.
 enum CadenceColor {
+    // MARK: Surfaces
+
     /// Near-black app ground (design token: body background #0a0a0b).
     static let ground = Color(hex: "#0a0a0b")
     /// Sidebar / toolbar-level surface.
     static let surfaceRaised = Color(hex: "#1b1a1e")
     /// Card / panel surface (schedule grid blocks, Today cards, settings groups).
     static let surfaceCard = Color(hex: "#1e1d22")
-    /// Hover/elevated variant of `surfaceCard`.
+    /// Elevated variant of `surfaceCard` — the resting fill for controls that sit
+    /// ON a card (grade buttons, analytics bar troughs), and the fill a plain card
+    /// moves to on hover.
     static let surfaceCardHover = Color(hex: "#232228")
-    /// The single red accent.
+
+    // MARK: Accent
+
+    /// The single red accent. Reserved for brand emphasis and the primary action.
+    ///
+    /// NOT a status color — "this is overdue" is `danger`, not this. The two were
+    /// the same value historically, which made an urgent deadline and a normal
+    /// accented control indistinguishable.
     static let accent = Color(hex: "#ec3013")
-    /// Accent hover/highlight tint (used on a dark ground).
-    static let accentHover = Color(hex: "#ff9783")
+    /// Accent tint for hover on a dark ground.
+    static let accentHover = Color(hex: "#ff6a52")
     /// Accent pressed tint.
     static let accentPressed = Color(hex: "#dd2b0f")
+    /// Low-opacity accent wash for selected/active fills.
+    static let accentWash = Color(hex: "#ec3013").opacity(0.16)
+
+    // MARK: Status
+
+    //
+    // Semantic roles, deliberately distinguishable from `accent` and from each
+    // other. Every one of these replaces a raw `.red`/`.orange` that used to be
+    // written inline at a call site.
+
+    /// Overdue, destructive, failed. Distinct from `accent` — slightly deeper and
+    /// less orange, so a red course tint never reads as "urgent".
+    static let danger = Color(hex: "#ff453a")
+    /// Late, degraded, needs-attention-but-not-broken.
+    static let warning = Color(hex: "#ff9f0a")
+    /// Completed, hit, healthy.
+    static let success = Color(hex: "#32d74b")
+    /// Informational, links, neutral emphasis.
+    static let info = Color(hex: "#64a8ff")
+
+    // MARK: Lines
 
     static let border = Color.white.opacity(0.08)
     static let borderStrong = Color.white.opacity(0.16)
 
+    // MARK: Text
+
+    //
+    // Contrast against `surfaceCard` (#1e1d22): primary ≈ 14:1, secondary ≈ 6.9:1,
+    // tertiary ≈ 4.6:1. `tertiary` was previously white@35% (≈3.4:1) and was being
+    // used for body copy; it's been raised to clear 4.5:1 so that use is safe.
+    // `quaternary` is the genuinely decorative step — icons and hairline glyphs
+    // only, never text a user has to read.
+
     static let textPrimary = Color(hex: "#f3f2f2")
-    static let textSecondary = Color.white.opacity(0.55)
-    static let textTertiary = Color.white.opacity(0.35)
+    static let textSecondary = Color.white.opacity(0.62)
+    static let textTertiary = Color.white.opacity(0.46)
+    static let textQuaternary = Color.white.opacity(0.3)
+}
+
+/// The type ramp. Every one of these is built on a semantic `Font.TextStyle`, so
+/// the whole app scales with Dynamic Type — which the previous hardcoded
+/// `.system(size: 10.5)` call sites did not.
+enum CadenceFont {
+    /// Screen-level heading, shown inside the content area (not the window title).
+    static let pageTitle = Font.system(.title2, weight: .bold)
+    /// A card or major section's heading.
+    static let sectionTitle = Font.system(.headline, weight: .semibold)
+    /// A card header's small bold label ("Deadlines Due", "Course Breakdown").
+    static let cardTitle = Font.system(.subheadline, weight: .bold)
+    /// A row's primary line.
+    static let rowTitle = Font.system(.subheadline, weight: .semibold)
+    /// Default body copy.
+    static let body = Font.system(.subheadline)
+    /// Secondary/supporting copy under a row title.
+    static let caption = Font.system(.caption)
+    /// An all-caps tracked eyebrow label ("NEXT CLASS", "OUTLINE").
+    static let label = Font.system(.caption2, weight: .bold)
+    /// Small emphasized metadata — counts, countdowns, badges.
+    static let metric = Font.system(.caption, weight: .semibold)
+    /// The large countdown/statistic readout.
+    static let display = Font.system(.title2, weight: .heavy)
+    /// Dense grid text (schedule blocks, calendar day numbers) where the standard
+    /// ramp is too large. Still a scaling text style, just the smallest one.
+    static let dense = Font.system(.caption2)
+    static let denseEmphasized = Font.system(.caption2, weight: .bold)
+}
+
+/// The spacing scale. A 4pt base grid — these replace the eight different ad-hoc
+/// padding numbers that were previously written inline.
+enum CadenceSpacing {
+    /// 4 — hairline gaps, icon-to-text in dense rows.
+    static let xs: CGFloat = 4
+    /// 8 — intra-component gaps.
+    static let sm: CGFloat = 8
+    /// 12 — row padding, gaps between related controls.
+    static let md: CGFloat = 12
+    /// 16 — card interior padding.
+    static let lg: CGFloat = 16
+    /// 24 — screen gutter, gaps between cards.
+    static let xl: CGFloat = 24
+    /// 32 — major section separation.
+    static let xxl: CGFloat = 32
 }
 
 /// Corner radii — explicit override of the design system's zero-radius rule
@@ -65,20 +162,56 @@ enum CadenceRadius {
     static let card: CGFloat = 10
     static let block: CGFloat = 8
     static let control: CGFloat = 6
+    /// Fully-rounded, for pills and badges.
+    static let pill: CGFloat = 999
 }
 
 /// A small, curated set of preset course colors — used by the course editor's
 /// swatch picker and to auto-assign colors on `.ics` import. Not exhaustive by
 /// design ("a small palette of preset colors is fine" — spec §8 Sprint 1).
+///
+/// DELIBERATELY EXCLUDES the accent red (#ec3013): a course tinted with the same
+/// red the UI uses for emphasis and urgency is indistinguishable from app chrome
+/// on the schedule grid. The first preset is a blue instead, so the common
+/// "user never picks a color" path lands somewhere neutral.
 enum CoursePalette {
     static let presets: [String] = [
-        "#ec3013", // accent red
         "#4E9AE7", // blue
         "#34C759", // green
-        "#FFD60A", // yellow
         "#BF5AF2", // purple
         "#FF9F0A", // orange
         "#64D2FF", // cyan
         "#FF375F", // pink
+        "#FFD60A", // yellow
+        "#5E5CE6", // indigo
     ]
+}
+
+// MARK: - Interaction states
+
+/// Applies the app's standard hover treatment: the card surface lifts to
+/// `surfaceCardHover` and the border strengthens.
+///
+/// The app previously had NO hover feedback anywhere despite carrying a
+/// `surfaceCardHover` token, which made every card look inert.
+struct CadenceHoverEffect: ViewModifier {
+    let cornerRadius: CGFloat
+    @State private var isHovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(isHovering ? CadenceColor.surfaceCardHover : Color.clear)
+            )
+            .animation(.easeOut(duration: 0.12), value: isHovering)
+            .onHover { isHovering = $0 }
+    }
+}
+
+extension View {
+    /// Standard hover fill for an interactive row or card.
+    func cadenceHover(cornerRadius: CGFloat = CadenceRadius.card) -> some View {
+        modifier(CadenceHoverEffect(cornerRadius: cornerRadius))
+    }
 }

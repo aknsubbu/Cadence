@@ -71,24 +71,47 @@ struct ResourcesView: View {
         courses.first { $0.code == selectedCourseCode } ?? courses.first
     }
 
+    /// A segmented control divides its fixed width evenly among every course, so
+    /// past about five courses the labels compress to unreadable stubs and past ten
+    /// they're unusable. Scrolling chips keep each label at full size and simply
+    /// run off the edge, which degrades gracefully at any course count.
     private var coursePicker: some View {
-        Picker("Course", selection: courseSelectionBinding) {
-            ForEach(courses) { course in
-                Text(course.code).tag(course.code)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: CadenceSpacing.sm) {
+                ForEach(courses) { course in
+                    let isSelected = (selectedCourseCode ?? courses.first?.code) == course.code
+                    Button {
+                        selectedCourseCode = course.code
+                    } label: {
+                        HStack(spacing: CadenceSpacing.xs) {
+                            Circle()
+                                .fill(Color(hex: course.colorHex))
+                                .frame(width: 7, height: 7)
+                            Text(course.code)
+                                .font(CadenceFont.caption)
+                        }
+                        .padding(.horizontal, CadenceSpacing.md)
+                        .padding(.vertical, CadenceSpacing.sm)
+                        .background(
+                            Capsule().fill(isSelected ? CadenceColor.accentWash : CadenceColor.surfaceCard)
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                isSelected ? CadenceColor.accent.opacity(0.5) : CadenceColor.border
+                            )
+                        )
+                        .foregroundStyle(isSelected ? CadenceColor.textPrimary : CadenceColor.textSecondary)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(course.name.isEmpty ? course.code : course.name)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
             }
+            .padding(.horizontal, CadenceSpacing.xl)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .padding(.horizontal, 20)
-        .padding(.top, 16)
-        .padding(.bottom, 12)
-    }
-
-    private var courseSelectionBinding: Binding<String> {
-        Binding(
-            get: { selectedCourseCode ?? courses.first?.code ?? "" },
-            set: { selectedCourseCode = $0 }
-        )
+        .padding(.top, CadenceSpacing.lg)
+        .padding(.bottom, CadenceSpacing.md)
     }
 
     private var noVaultEmptyState: some View {

@@ -68,54 +68,52 @@ struct NextClassIndicatorView: View {
     // MARK: - Card (Today)
 
     private func cardView(_ outcome: NextClassCalculator.Outcome?) -> some View {
-        HStack(spacing: 20) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(outcome == nil ? "NEXT CLASS" : (outcome?.kind == .inProgress ? "IN PROGRESS" : "NEXT CLASS"))
-                    .font(.system(size: 10.5, weight: .bold))
-                    .tracking(0.8)
-                    .foregroundStyle(CadenceColor.textTertiary)
-                Text(outcome.map { NextClassCalculator.formatCountdown(seconds: $0.secondsRemaining) } ?? "\u{2014}")
-                    .font(.system(size: 20, weight: .heavy, design: .default))
-                    .foregroundStyle(CadenceColor.textPrimary)
-                    .monospacedDigit()
-            }
-
-            if let outcome {
-                Rectangle()
-                    .fill(CadenceColor.border)
-                    .frame(width: 1)
-                    .frame(maxHeight: .infinity)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(outcome.session.courseName)
-                        .font(.system(.subheadline, weight: .semibold))
+        CadenceCard {
+            HStack(spacing: CadenceSpacing.xl) {
+                VStack(alignment: .leading, spacing: CadenceSpacing.xs) {
+                    SectionLabel(outcome?.kind == .inProgress ? "In Progress" : "Next Class")
+                    Text(outcome.map { NextClassCalculator.formatCountdown(seconds: $0.secondsRemaining) } ?? "\u{2014}")
+                        .font(CadenceFont.display)
                         .foregroundStyle(CadenceColor.textPrimary)
-                    Text("\(timeRangeText(outcome.session)) \u{00B7} \(outcome.session.location)")
-                        .font(.caption)
-                        .foregroundStyle(CadenceColor.textSecondary)
+                        .monospacedDigit()
                 }
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Nothing scheduled")
-                        .font(.system(.subheadline, weight: .semibold))
-                        .foregroundStyle(CadenceColor.textPrimary)
-                    Text("Add a course to see your next class here.")
-                        .font(.caption)
-                        .foregroundStyle(CadenceColor.textSecondary)
+
+                if let outcome {
+                    Rectangle()
+                        .fill(CadenceColor.border)
+                        .frame(width: 1)
+                        .frame(maxHeight: .infinity)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(outcome.session.courseName)
+                            .font(CadenceFont.rowTitle)
+                            .foregroundStyle(CadenceColor.textPrimary)
+                        Text(detailText(outcome.session))
+                            .font(CadenceFont.caption)
+                            .foregroundStyle(CadenceColor.textSecondary)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Nothing scheduled")
+                            .font(CadenceFont.rowTitle)
+                            .foregroundStyle(CadenceColor.textPrimary)
+                        Text("Add a course to see your next class here.")
+                            .font(CadenceFont.caption)
+                            .foregroundStyle(CadenceColor.textSecondary)
+                    }
                 }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 16)
-        .background(
-            RoundedRectangle(cornerRadius: CadenceRadius.card, style: .continuous)
-                .fill(CadenceColor.surfaceCard)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: CadenceRadius.card, style: .continuous)
-                .strokeBorder(CadenceColor.border)
-        )
+        .accessibilityElement(children: .combine)
+    }
+
+    /// A session with no room recorded rendered as "9:00 AM–10:15 AM · " with a
+    /// dangling separator.
+    private func detailText(_ session: UpcomingSession) -> String {
+        let range = timeRangeText(session)
+        return session.location.isEmpty ? range : "\(range) \u{00B7} \(session.location)"
     }
 
     private func timeRangeText(_ session: UpcomingSession) -> String {

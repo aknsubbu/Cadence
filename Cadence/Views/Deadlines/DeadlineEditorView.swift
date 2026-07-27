@@ -68,7 +68,7 @@ struct DeadlineEditorView: View {
 
                 if let validationMessage {
                     Text(validationMessage)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(CadenceColor.danger)
                         .font(.footnote)
                 }
             }

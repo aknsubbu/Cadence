@@ -121,6 +121,23 @@ struct CadenceApp: App {
         }
         .modelContainer(modelContainer)
 
+        // Settings lives in the standard ⌘, scene rather than as a sidebar row.
+        // Every environment object the settings sections read has to be injected
+        // here too — a Settings scene does NOT inherit the WindowGroup's
+        // environment, so omitting one crashes on open rather than degrading.
+        Settings {
+            SettingsView()
+                .environment(vaultManager)
+                .environment(calendarSyncManager)
+                .environment(changePublisher)
+                .environment(versionControl)
+                .environment(notesIndex)
+                .environment(notificationManager)
+                .environment(aiAvailability)
+                .modelContainer(modelContainer)
+                .preferredColorScheme(.dark)
+        }
+
         MenuBarExtra {
             MenuBarContentView()
                 .modelContainer(modelContainer)

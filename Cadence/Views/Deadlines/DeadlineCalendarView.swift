@@ -49,30 +49,26 @@ struct DeadlineCalendarView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            header
+        CadenceCard {
+            VStack(alignment: .leading, spacing: CadenceSpacing.md) {
+                header
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 6) {
-                ForEach(weekdaySymbols.indices, id: \.self) { index in
-                    Text(weekdaySymbols[index])
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(CadenceColor.textTertiary)
-                        .frame(maxWidth: .infinity)
-                }
-                ForEach(gridDays) { day in
-                    dayCell(day)
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: CadenceSpacing.xs), count: 7),
+                    spacing: CadenceSpacing.xs
+                ) {
+                    ForEach(weekdaySymbols.indices, id: \.self) { index in
+                        Text(weekdaySymbols[index])
+                            .font(CadenceFont.denseEmphasized)
+                            .foregroundStyle(CadenceColor.textTertiary)
+                            .frame(maxWidth: .infinity)
+                    }
+                    ForEach(gridDays) { day in
+                        dayCell(day)
+                    }
                 }
             }
         }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: CadenceRadius.card, style: .continuous)
-                .fill(CadenceColor.surfaceCard)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: CadenceRadius.card, style: .continuous)
-                .strokeBorder(CadenceColor.border)
-        )
     }
 
     private var header: some View {
@@ -125,22 +121,36 @@ struct DeadlineCalendarView: View {
         } label: {
             VStack(spacing: 3) {
                 Text("\(dayNumber)")
-                    .font(.system(size: 12, weight: isToday ? .bold : .regular))
+                    .font(isToday ? CadenceFont.denseEmphasized : CadenceFont.dense)
                     .foregroundStyle(dayNumberColor(isInDisplayedMonth: day.isInDisplayedMonth, isToday: isToday))
                 dot(for: status)
             }
             .frame(maxWidth: .infinity, minHeight: 30)
-            .padding(.vertical, 4)
+            .padding(.vertical, CadenceSpacing.xs)
             .background(
                 RoundedRectangle(cornerRadius: CadenceRadius.control, style: .continuous)
-                    .fill(isSelected ? CadenceColor.accent.opacity(0.18) : Color.clear)
+                    .fill(isSelected ? CadenceColor.accentWash : Color.clear)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: CadenceRadius.control, style: .continuous)
                     .strokeBorder(isToday ? CadenceColor.accent.opacity(0.5) : Color.clear)
             )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // A bare dot is color-only; the label states what the day holds.
+        .accessibilityLabel(day.date.formatted(.dateTime.month(.wide).day()))
+        .accessibilityValue(accessibilityStatus(status))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func accessibilityStatus(_ status: DeadlineCalendarLogic.DayStatus) -> String {
+        switch status {
+        case .none: "No deadlines"
+        case .completedOnly: "Completed deadlines"
+        case .pending: "Deadlines due"
+        case .overdue: "Overdue deadlines"
+        }
     }
 
     private func dayNumberColor(isInDisplayedMonth: Bool, isToday: Bool) -> Color {
@@ -163,7 +173,7 @@ struct DeadlineCalendarView: View {
         case .pending:
             Circle().fill(CadenceColor.accent).frame(width: 4, height: 4)
         case .overdue:
-            Circle().fill(.red).frame(width: 4, height: 4)
+            Circle().fill(CadenceColor.danger).frame(width: 4, height: 4)
         }
     }
 }

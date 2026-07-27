@@ -24,6 +24,13 @@ struct ScheduleView: View {
     @State private var isDropTargeted = false
     @State private var showImportAlert = false
     @State private var importAlertMessage = ""
+    /// Grid density persists — it's a per-user reading preference, not per-visit
+    /// state, and re-picking it on every launch would be tedious.
+    @AppStorage("schedule.gridDensity") private var densityRaw = GridDensity.comfortable.rawValue
+
+    private var density: GridDensity {
+        GridDensity(rawValue: densityRaw) ?? .comfortable
+    }
 
     private var today: Weekday {
         let calendarWeekdayNumber = Calendar.current.component(.weekday, from: .now)
@@ -77,42 +84,50 @@ struct ScheduleView: View {
     }
 
     private var populatedSchedule: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
+        VStack(alignment: .leading, spacing: CadenceSpacing.md) {
+            HStack(spacing: CadenceSpacing.md) {
                 NextClassIndicatorView(courses: courses, style: .compact)
                 Spacer()
+
+                Picker("Density", selection: $densityRaw) {
+                    ForEach(GridDensity.allCases) { option in
+                        Text(option.title).tag(option.rawValue)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+                .help("How tall an hour is drawn")
+
                 Button {
                     openICSPanel()
                 } label: {
                     Label("Import .ics", systemImage: "square.and.arrow.down")
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 16)
+            .padding(.horizontal, CadenceSpacing.xl)
+            .padding(.top, CadenceSpacing.lg)
 
-            WeeklyScheduleGrid(courses: courses, today: today) { session in
+            WeeklyScheduleGrid(courses: courses, today: today, density: density) { session in
                 selectedSession = session
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 16)
+            .padding(.horizontal, CadenceSpacing.xl)
+            .padding(.bottom, CadenceSpacing.lg)
         }
+        .background(CadenceColor.ground)
         .overlay(dropOverlay)
     }
 
+    /// Routed through the shared `EmptyStateView` rather than the hand-rolled
+    /// icon/title/message/buttons stack this used to be — that stack was one of
+    /// four visually different empty states the app shipped.
     private var emptyState: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "calendar")
-                .font(.system(size: 34))
-                .foregroundStyle(CadenceColor.textTertiary)
-            Text("No Classes Yet")
-                .font(.system(.title3, weight: .heavy))
-                .foregroundStyle(CadenceColor.textPrimary)
-            Text("Drag in a calendar (.ics) file to import your term, or add a class by hand.")
-                .font(.subheadline)
-                .foregroundStyle(CadenceColor.textSecondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 360)
-            HStack(spacing: 12) {
+        EmptyStateView(
+            icon: "calendar",
+            title: "No Classes Yet",
+            message: "Drag in a calendar (.ics) file to import your term, or add a class by hand."
+        ) {
+            HStack(spacing: CadenceSpacing.md) {
                 Button("Import .ics File") { openICSPanel() }
                     .buttonStyle(.borderedProminent)
                     .tint(CadenceColor.accent)
@@ -121,6 +136,7 @@ struct ScheduleView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(CadenceColor.ground)
         .overlay(dropOverlay)
     }
 

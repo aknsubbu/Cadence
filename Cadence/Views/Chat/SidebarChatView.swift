@@ -22,9 +22,16 @@
 //  other than .available" — `.unknown`/`.checking` are normal transient states before
 //  the app's launch-time refresh completes and shouldn't render as a broken feature.
 //
-//  READ-ONLY: this view has no write path into the vault. Citation chips only ever
-//  open a note in Obsidian (an external app, via a plain `obsidian://` deep link) —
-//  they never touch the vault themselves.
+//  WRITES ARE GATED, NOT ABSENT. This header used to claim the view was read-only
+//  with "no write path into the vault" — that stopped being true when the Cadence
+//  Coach tool loop landed and was never updated. The accurate contract: the model
+//  can PROPOSE writes, which arrive via `send`'s `onPendingWrites` callback and
+//  render as `PendingWriteReviewCard`s. Nothing reaches disk or SwiftData until the
+//  user clicks Approve, at which point `PendingWriteExecutor.apply` performs the
+//  real write through the existing File/Version layers (spec §5's propose → review
+//  → commit gate). Rejecting discards a draft that was never persisted in the first
+//  place. Citation chips remain read-only — they only open a note in Obsidian via a
+//  plain `obsidian://` deep link.
 //
 
 import AppKit
@@ -32,6 +39,10 @@ import SwiftData
 import SwiftUI
 
 struct SidebarChatView: View {
+    /// Dismisses the panel. The panel previously had no chrome of its own, so the
+    /// only way to close it was to find the toggle back in the main toolbar.
+    var onClose: () -> Void = {}
+
     @Environment(NotesIndexModel.self) private var notesIndex
     @Environment(AIAvailabilityManager.self) private var availability
     @Environment(VaultManager.self) private var vaultManager
@@ -79,6 +90,8 @@ struct SidebarChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            panelHeader
+
             if case let .unavailable(reason) = availability.state {
                 unavailableState(reason: reason)
             } else {
@@ -100,13 +113,82 @@ struct SidebarChatView: View {
         }
     }
 
+    // MARK: - Panel header
+
+    /// Title, live provider status, clear, and close. A docked panel needs its own
+    /// chrome — without it there was no indication of which model was answering, no
+    /// way to start a fresh conversation, and no close control on the panel itself.
+    private var panelHeader: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: CadenceSpacing.sm) {
+                Image(systemName: "bubble.left.and.text.bubble.right")
+                    .foregroundStyle(CadenceColor.accent)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Coach")
+                        .font(CadenceFont.cardTitle)
+                        .foregroundStyle(CadenceColor.textPrimary)
+                    Text(providerStatusText)
+                        .font(CadenceFont.dense)
+                        .foregroundStyle(providerStatusColor)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 0)
+
+                Button {
+                    session.reset()
+                    pendingWrites.removeAll()
+                    actionError = nil
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(CadenceColor.textTertiary)
+                .disabled((session.turns.isEmpty && pendingWrites.isEmpty) || session.isResponding)
+                .help("Start a new conversation")
+                .accessibilityLabel("New conversation")
+
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(CadenceColor.textTertiary)
+                .help("Close the chat panel")
+                .accessibilityLabel("Close chat panel")
+            }
+            .padding(.horizontal, CadenceSpacing.md)
+            .padding(.vertical, CadenceSpacing.sm)
+
+            CadenceDivider()
+        }
+    }
+
+    private var providerStatusText: String {
+        switch availability.state {
+        case .available: aiSettings.currentChatConfig().model
+        case .checking: "Checking…"
+        case .unknown: aiSettings.provider.displayName
+        case .unavailable: "\(aiSettings.provider.displayName) unreachable"
+        }
+    }
+
+    private var providerStatusColor: Color {
+        switch availability.state {
+        case .available: CadenceColor.textTertiary
+        case .checking, .unknown: CadenceColor.textQuaternary
+        case .unavailable: CadenceColor.warning
+        }
+    }
+
     // MARK: - Unavailable state
 
     private func unavailableState(reason: String) -> some View {
         VStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.largeTitle)
-                .foregroundStyle(.orange)
+                .foregroundStyle(CadenceColor.warning)
             Text("\(aiSettings.provider.displayName) isn't reachable")
                 .font(.headline)
             Text(reason)
@@ -130,7 +212,7 @@ struct SidebarChatView: View {
     private func actionErrorBanner(_ message: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+                .foregroundStyle(CadenceColor.warning)
             Text(message)
                 .font(.footnote)
                 .textSelection(.enabled)
@@ -201,39 +283,83 @@ struct SidebarChatView: View {
         .padding(.top, 40)
     }
 
+    /// One transcript turn.
+    ///
+    /// The assistant side previously had NO container of its own — a bare
+    /// markdown block sitting directly on the panel ground. With several turns on
+    /// screen there was nothing marking where one answer ended and the next
+    /// question began; long replies ran together. Both roles are now visually
+    /// bounded, and the two are deliberately asymmetric (tinted right-aligned
+    /// bubble vs. full-width surface) so the speaker is obvious at a glance.
     @ViewBuilder
     private func turnRow(_ turn: ChatSessionModel.ChatTurn) -> some View {
         switch turn.role {
         case .user:
             HStack {
-                Spacer(minLength: 40)
+                Spacer(minLength: 32)
                 Text(turn.content)
+                    .font(CadenceFont.body)
+                    .foregroundStyle(CadenceColor.textPrimary)
                     .textSelection(.enabled)
-                    .padding(10)
+                    .padding(.horizontal, CadenceSpacing.md)
+                    .padding(.vertical, CadenceSpacing.sm)
                     .background(
-                        CadenceColor.surfaceCard,
+                        CadenceColor.accentWash,
                         in: RoundedRectangle(cornerRadius: CadenceRadius.block, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: CadenceRadius.block, style: .continuous)
+                            .strokeBorder(CadenceColor.accent.opacity(0.25))
                     )
             }
 
         case .assistant:
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: CadenceSpacing.sm) {
                 if !turn.activity.isEmpty {
                     activityChips(turn.activity)
                 }
                 MarkdownContentView(markdown: turn.content)
+                    .font(CadenceFont.body)
+                    .foregroundStyle(CadenceColor.textPrimary)
                     .textSelection(.enabled)
                 if !turn.citations.isEmpty {
                     citationChips(turn.citations)
                 }
+                copyButton(for: turn.content)
             }
+            .padding(.horizontal, CadenceSpacing.md)
+            .padding(.vertical, CadenceSpacing.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                CadenceColor.surfaceCard,
+                in: RoundedRectangle(cornerRadius: CadenceRadius.block, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: CadenceRadius.block, style: .continuous)
+                    .strokeBorder(CadenceColor.border)
+            )
 
         case .system, .tool:
             // Neither ever lands in `turns` — system is the prompt, tool results live
             // inside the Coach loop, not the visible transcript.
             EmptyView()
         }
+    }
+
+    /// Copy an answer out. A chat response is frequently the thing you actually
+    /// want to paste into a note, and selecting rendered markdown by hand is
+    /// fiddly.
+    private func copyButton(for text: String) -> some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        } label: {
+            Label("Copy", systemImage: "doc.on.doc")
+                .font(CadenceFont.dense)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(CadenceColor.textTertiary)
+        .help("Copy this answer")
     }
 
     /// Subdued, non-interactive row of tool-call activity (e.g. "Searched notes for
@@ -273,25 +399,55 @@ struct SidebarChatView: View {
 
     // MARK: - Input
 
+    /// The composer. `.roundedBorder` was the only rounded-border text field in
+    /// the app, so the panel's most-used control was also its most off-theme one.
     private var inputBar: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Ask a question…", text: $inputText, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .lineLimit(1 ... 4)
+        HStack(alignment: .bottom, spacing: CadenceSpacing.sm) {
+            TextField("Ask about your notes…", text: $inputText, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(CadenceFont.body)
+                .lineLimit(1 ... 5)
+                .padding(.horizontal, CadenceSpacing.md)
+                .padding(.vertical, CadenceSpacing.sm)
+                .background(
+                    RoundedRectangle(cornerRadius: CadenceRadius.control, style: .continuous)
+                        .fill(CadenceColor.surfaceCard)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: CadenceRadius.control, style: .continuous)
+                        .strokeBorder(CadenceColor.border)
+                )
                 .onSubmit(sendCurrentInput)
+
             Button {
                 sendCurrentInput()
             } label: {
-                if session.isResponding {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Image(systemName: "arrow.up.circle.fill")
+                Group {
+                    if session.isResponding {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(canSend ? CadenceColor.textPrimary : CadenceColor.textQuaternary)
+                    }
                 }
+                .frame(width: 30, height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: CadenceRadius.control, style: .continuous)
+                        .fill(canSend ? CadenceColor.accent : CadenceColor.surfaceCardHover)
+                )
+                .contentShape(Rectangle())
             }
-            .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session.isResponding)
+            .buttonStyle(.plain)
+            .disabled(!canSend)
+            .help("Send")
+            .accessibilityLabel("Send message")
         }
-        .padding(12)
+        .padding(CadenceSpacing.md)
+    }
+
+    private var canSend: Bool {
+        !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !session.isResponding
     }
 
     // MARK: - Actions

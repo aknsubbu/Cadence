@@ -78,6 +78,21 @@ final class ChatSessionModel {
     private(set) var turns: [ChatTurn] = []
     private(set) var isResponding = false
 
+    /// Clears the transcript, starting a fresh conversation.
+    ///
+    /// The session is already ephemeral (it resets on relaunch, per spec), but the
+    /// chat panel's "new conversation" control needs to drop history mid-session
+    /// too — both so a new question isn't answered in the shadow of an unrelated
+    /// thread, and because the whole transcript is resent as context on every turn.
+    ///
+    /// Refuses while a response is in flight: the running `send` appends to `turns`
+    /// when it completes, so clearing underneath it would leave a stray reply with
+    /// no question attached.
+    func reset() {
+        guard !isResponding else { return }
+        turns.removeAll()
+    }
+
     /// Runs one turn: appends the user's message, retrieves grounding context, calls the
     /// chat model with that context plus the running conversation history, and appends
     /// the response (or a clear error turn) as the assistant's message. Empty/whitespace

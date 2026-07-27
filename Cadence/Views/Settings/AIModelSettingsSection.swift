@@ -235,7 +235,7 @@ struct AIModelSettingsSection: View {
 
         case let .unavailable(reason):
             Label(reason, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+                .foregroundStyle(CadenceColor.warning)
                 .labelStyle(.titleAndIcon)
         }
     }

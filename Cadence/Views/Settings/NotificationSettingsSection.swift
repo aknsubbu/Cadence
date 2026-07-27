@@ -83,7 +83,7 @@ struct NotificationSettingsSection: View {
             LabeledContent("Enable Notifications") {
                 VStack(alignment: .trailing, spacing: 6) {
                     Label("Access denied", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(CadenceColor.warning)
                         .labelStyle(.titleAndIcon)
                     Button("Open System Settings\u{2026}") {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.notifications") {
