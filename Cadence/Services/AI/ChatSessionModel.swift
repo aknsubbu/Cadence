@@ -2,14 +2,21 @@
 //  ChatSessionModel.swift
 //  Cadence
 //
-//  AI features, Tier 2 (docs/ai-features-spec.md §1, §3.5). Session-only state for the
-//  read-only, RAG-grounded sidebar chat: no persistence (turns live only in memory and
-//  are discarded on relaunch by construction — there is no save path here at all), no
-//  tool-calling loop, no vault writes. Retrieval and generation are kept as two
-//  distinct steps (`retrieve` then `chatClient.complete`) rather than fused into one
-//  call, because Tier 3's Cadence Coach (§3.6) inserts a ReAct tool-calling cycle
-//  between exactly these two seams — the separation matters architecturally, not just
-//  stylistically.
+//  AI features (docs/ai-features-spec.md §1, §3.5, §3.6, §5). Session state for the
+//  RAG-grounded sidebar chat. Retrieval and generation are kept as two distinct steps
+//  (`retrieve` then the tool loop) rather than fused into one call, because the Cadence
+//  Coach's ReAct cycle sits between exactly these two seams.
+//
+//  NOT READ-ONLY ANY MORE. This header used to describe a Tier 2 model with "no
+//  tool-calling loop, no vault writes"; that stopped being true when the Coach registry
+//  was wired in. The accurate contract: `send` runs the full tool loop, and write tools
+//  produce drafts that land in `pendingWrites` for the propose → review → commit gate
+//  (spec §5). `resolve` is the other half — it applies or discards one draft and, once
+//  the batch is decided, RESUMES the model so it learns the outcome. Without that resume
+//  the conversation dead-ended at the review card.
+//
+//  STILL SESSION-ONLY: turns live in memory and are discarded on relaunch. There is no
+//  save path here yet (see docs/roadmap.md G3).
 //
 //  RETRIEVAL AS AN INJECTED CLOSURE, NOT A CONCRETE `NotesIndexModel`: `NotesIndexModel`
 //  is a `@MainActor` app-level singleton that owns a live FSEvents watcher and a GRDB
@@ -49,34 +56,56 @@ final class ChatSessionModel {
         /// (including turns where retrieval genuinely found nothing).
         let citations: [HybridSearchService.ResultGroup]
         /// Short, human-readable descriptions of tool calls that ran before this
-        /// assistant turn's answer (e.g. "Searched notes for backprop"), surfaced by
-        /// `SidebarChatView` as a subdued activity row (spec §3.6/§4). Defaulted to empty
-        /// so every existing call site keeps compiling unchanged.
-        ///
-        /// PHASE B2 SCOPE: this is the UI-facing surface; nothing currently populates it
-        /// with real data. `CoachToolLoop.Outcome.message` doesn't yet carry which tools
-        /// ran in the same turn (see that type's CONTINUATION note — it only ever carried
-        /// the final text) — wiring real tool-call activity through `send` below is a
-        /// follow-up once the loop's `Outcome` is extended to report it.
+        /// assistant turn's answer (e.g. "Search notes · backprop"), surfaced by
+        /// `SidebarChatView` as a subdued activity row (spec §3.6/§4). Populated from
+        /// `CoachToolLoop.TurnResult.activity`.
         let activity: [String]
+        /// App-authored narration rather than model output — currently only the "proposed
+        /// N changes" line that stands in for an assistant turn when the model stops to
+        /// propose writes instead of answering.
+        ///
+        /// Excluded from the history resent to the model on later turns (see `send`): the
+        /// model must not be shown app narration attributed to itself as something it
+        /// said, or it will reason from words it never chose.
+        let isSynthetic: Bool
 
         init(
             id: UUID = UUID(),
             role: ChatMessage.Role,
             content: String,
             citations: [HybridSearchService.ResultGroup] = [],
-            activity: [String] = []
+            activity: [String] = [],
+            isSynthetic: Bool = false
         ) {
             self.id = id
             self.role = role
             self.content = content
             self.citations = citations
             self.activity = activity
+            self.isSynthetic = isSynthetic
         }
     }
 
     private(set) var turns: [ChatTurn] = []
     private(set) var isResponding = false
+
+    /// Drafts awaiting the propose → review → commit gate (spec §5).
+    ///
+    /// OWNED HERE, NOT BY THE VIEW. Resuming the paused turn needs the loop's working
+    /// message array, which lives in `pausedMessages` below — so the drafts and the
+    /// transcript that produced them have to sit behind the same lock. When the view owned
+    /// the array the two could drift (dismissing the panel dropped the cards but left the
+    /// session believing it was mid-gate).
+    private(set) var pendingWrites: [PendingWrite] = []
+
+    /// The paused turn's loop state, retained only while `pendingWrites` is non-empty.
+    private var pausedMessages: [ChatMessage] = []
+    private var pausedActivity: [String] = []
+    private var pausedCitations: [HybridSearchService.ResultGroup] = []
+    /// Decisions accumulated as the user works through a multi-draft batch. The loop is
+    /// resumed once, after the LAST draft is resolved, so a batch produces one continuation
+    /// rather than one per card.
+    private var decisions: [CoachToolLoop.WriteDecision] = []
 
     /// Clears the transcript, starting a fresh conversation.
     ///
@@ -91,6 +120,18 @@ final class ChatSessionModel {
     func reset() {
         guard !isResponding else { return }
         turns.removeAll()
+        discardPendingWrites()
+    }
+
+    /// Drops any un-reviewed drafts and the paused-turn state behind them. Nothing was
+    /// applied — a draft never reaches disk or SwiftData before approval — so this really
+    /// is just forgetting.
+    func discardPendingWrites() {
+        pendingWrites.removeAll()
+        pausedMessages.removeAll()
+        pausedActivity.removeAll()
+        pausedCitations.removeAll()
+        decisions.removeAll()
     }
 
     /// Runs one turn: appends the user's message, retrieves grounding context, calls the
@@ -139,25 +180,146 @@ final class ChatSessionModel {
                 noteContext: Self.formatContext(citations)
             )
         )
-        let history = turns.map { ChatMessage(role: $0.role, content: $0.content) }
+        let history = turns
+            .filter { !$0.isSynthetic }
+            .map { ChatMessage(role: $0.role, content: $0.content) }
         let messages = [contextMessage] + history
 
         // The loop with an empty registry makes one model call and returns its text —
         // exactly today's read-only behavior. With real tools it drives the ReAct cycle.
         let loop = CoachToolLoop(client: chatClient, tools: tools)
         do {
-            let outcome = try await loop.run(messages: messages, context: toolContext, temperature: nil)
-            switch outcome {
-            case let .message(reply):
-                // TODO(integration): once `CoachToolLoop.Outcome.message` reports which
-                // tools ran this turn, thread that through as `activity:` here instead of
-                // the empty default (see `ChatTurn.activity`'s header).
-                turns.append(ChatTurn(role: .assistant, content: reply, citations: citations))
-            case let .pendingWrites(writes):
-                onPendingWrites?(writes)
-            }
+            let result = try await loop.run(messages: messages, context: toolContext, temperature: nil)
+            apply(result, citations: citations, onPendingWrites: onPendingWrites)
         } catch {
             turns.append(ChatTurn(role: .assistant, content: Self.errorMessage(for: error)))
+        }
+    }
+
+    /// Records one turn's result: either the model's answer, or a paused review gate.
+    private func apply(
+        _ result: CoachToolLoop.TurnResult,
+        citations: [HybridSearchService.ResultGroup],
+        onPendingWrites: (([PendingWrite]) -> Void)?
+    ) {
+        switch result.outcome {
+        case let .message(reply):
+            turns.append(
+                ChatTurn(role: .assistant, content: reply, citations: citations, activity: result.activity)
+            )
+            discardPendingWrites()
+
+        case let .pendingWrites(writes):
+            // The model produced tool calls, not prose, so there is no assistant text to
+            // show. A turn is still appended: without one the transcript jumps straight
+            // from the user's question to bare review cards, with nothing marking that the
+            // assistant acted at all. The line is app narration, hence `isSynthetic`.
+            turns.append(
+                ChatTurn(
+                    role: .assistant,
+                    content: Self.proposalNarration(count: writes.count),
+                    citations: citations,
+                    activity: result.activity,
+                    isSynthetic: true
+                )
+            )
+            pendingWrites = writes
+            pausedMessages = result.messages
+            pausedActivity = result.activity
+            pausedCitations = citations
+            decisions = []
+            onPendingWrites?(writes)
+        }
+    }
+
+    private static func proposalNarration(count: Int) -> String {
+        count == 1
+            ? "I've prepared a change for your review."
+            : "I've prepared \(count) changes for your review."
+    }
+
+    /// Resolves one drafted write through the review gate (spec §5), then — once the whole
+    /// batch has been decided — resumes the model so it learns what actually happened.
+    ///
+    /// APPROVE APPLIES IMMEDIATELY. `PendingWriteExecutor.apply` performs the real
+    /// mutation through the existing File/Version layers.
+    ///
+    /// A FAILED APPLY IS A DECISION, NOT A STUCK CARD. The card is removed and the failure
+    /// is reported to the model rather than left on screen with a retry button. The model
+    /// is the better retry path: it can see *why* the write failed (unknown course code,
+    /// no vault, git rejected) and re-propose a corrected draft, where a blind UI retry
+    /// would just fail the same way. The caller still gets the message back so the user
+    /// sees the error too.
+    ///
+    /// - Returns: a user-facing error string when the apply failed, `nil` on success or on
+    ///   rejection.
+    @discardableResult
+    func resolve(
+        _ write: PendingWrite,
+        approved: Bool,
+        chatClient: any ChatCompletionClient,
+        tools: [CoachTool] = [],
+        toolContext: CoachToolContext? = nil
+    ) async -> String? {
+        guard pendingWrites.contains(where: { $0.id == write.id }) else { return nil }
+
+        var failure: String?
+        if approved {
+            if let toolContext {
+                do {
+                    try await PendingWriteExecutor.apply(write, context: toolContext)
+                } catch {
+                    failure = error.localizedDescription
+                }
+            } else {
+                failure = "No vault context is available to apply this change."
+            }
+        }
+
+        pendingWrites.removeAll { $0.id == write.id }
+        decisions.append(
+            CoachToolLoop.WriteDecision(summary: write.summary, approved: approved, failure: failure)
+        )
+
+        if pendingWrites.isEmpty {
+            await resumeAfterGate(chatClient: chatClient, tools: tools, toolContext: toolContext)
+        }
+        return failure.map { "Couldn't apply \"\(write.summary)\": \($0)" }
+    }
+
+    /// Drives the paused loop onward with the batch's decisions.
+    private func resumeAfterGate(
+        chatClient: any ChatCompletionClient,
+        tools: [CoachTool],
+        toolContext: CoachToolContext?
+    ) async {
+        let messages = pausedMessages
+        let activity = pausedActivity
+        let citations = pausedCitations
+        let batch = decisions
+        guard !messages.isEmpty else {
+            discardPendingWrites()
+            return
+        }
+
+        pausedMessages = []
+        decisions = []
+        isResponding = true
+        defer { isResponding = false }
+
+        let loop = CoachToolLoop(client: chatClient, tools: tools)
+        do {
+            let result = try await loop.resume(
+                messages: messages,
+                decisions: batch,
+                activity: activity,
+                context: toolContext,
+                temperature: nil
+            )
+            apply(result, citations: citations, onPendingWrites: nil)
+        } catch {
+            turns.append(ChatTurn(role: .assistant, content: Self.errorMessage(for: error)))
+            discardPendingWrites()
         }
     }
 

@@ -189,7 +189,7 @@ struct ChatSessionModelTests {
 
     // MARK: - Tool loop (Tier 3)
 
-    @Test func writeToolProposalSurfacesViaCallbackAndAppendsNoAssistantTurn() async throws {
+    @Test func writeToolProposalSurfacesAndIsNarratedInTheTranscript() async throws {
         let session = ChatSessionModel()
         let client = FakeChatCompletionClient(outcomes: [
             .toolCalls([ToolCall(id: "c1", name: "propose_add_deadline", argumentsJSON: "{}")]),
@@ -208,14 +208,223 @@ struct ChatSessionModelTests {
 
         #expect(surfaced.count == 1)
         #expect(surfaced.first?.kind == .addDeadline)
-        // Only the user turn is visible — the proposal goes to the review gate, not the transcript.
-        #expect(session.turns.count == 1)
-        #expect(session.turns.first?.role == .user)
+        // The session owns the drafts now, so the review gate and the paused turn can't drift.
+        #expect(session.pendingWrites.count == 1)
+
+        // A turn IS appended. Previously the transcript jumped from the user's question
+        // straight to bare review cards with nothing marking that the assistant had acted.
+        #expect(session.turns.count == 2)
+        #expect(session.turns[1].role == .assistant)
+        #expect(session.turns[1].isSynthetic)
+        #expect(session.turns[1].activity == ["Propose add deadline"])
+    }
+
+    @Test func toolActivityReachesTheAssistantTurn() async throws {
+        let session = ChatSessionModel()
+        let client = FakeChatCompletionClient(outcomes: [
+            .toolCalls([ToolCall(id: "c1", name: "search_notes", argumentsJSON: #"{"query":"backprop"}"#)]),
+            .text("Backprop is..."),
+        ])
+        let container = try PersistenceController.makeContainer(inMemory: true, storeNamePrefix: "SessionActivity-\(UUID().uuidString)")
+
+        await session.send(
+            "what is backprop?",
+            chatClient: client,
+            tools: [StubReadTool()],
+            toolContext: CoachToolContext(modelContext: container.mainContext)
+        ) { _ in [] }
+
+        #expect(session.turns.last?.activity == ["Search notes \u{00B7} backprop"])
+        #expect(session.turns.last?.isSynthetic == false)
+    }
+
+    // MARK: - The review gate and resume
+
+    @Test func approvingTheLastDraftAppliesItThenResumesTheModel() async throws {
+        let session = ChatSessionModel()
+        let client = FakeChatCompletionClient(outcomes: [
+            .toolCalls([ToolCall(id: "c1", name: "propose_add_deadline", argumentsJSON: "{}")]),
+            .text("Added it. Anything else?"),
+        ])
+        let container = try PersistenceController.makeContainer(inMemory: true, storeNamePrefix: "SessionResume-\(UUID().uuidString)")
+        let context = CoachToolContext(modelContext: container.mainContext)
+        // The executor validates against a real course, so one has to exist for the apply
+        // to be exercised rather than short-circuiting on a missing reference.
+        container.mainContext.insert(Course(code: "ML", name: "Machine Learning"))
+        try container.mainContext.save()
+
+        let tool = try StubWriteTool(payloadJSON: CoachToolCoding.encode(
+            ProposeAddDeadlineTool.Payload(courseCode: "ML", title: "PS3", dueDate: .now)
+        ))
+
+        await session.send("add a deadline", chatClient: client, tools: [tool], toolContext: context) { _ in [] }
+
+        let draft = try #require(session.pendingWrites.first)
+        let error = await session.resolve(
+            draft,
+            approved: true,
+            chatClient: client,
+            tools: [tool],
+            toolContext: context
+        )
+
+        #expect(error == nil)
+        #expect(session.pendingWrites.isEmpty)
+        // The write really landed.
+        let stored = try container.mainContext.fetch(FetchDescriptor<Deadline>())
+        #expect(stored.count == 1)
+        #expect(stored.first?.title == "PS3")
+        // And the conversation continued instead of dead-ending at the review card.
+        #expect(session.turns.last?.role == .assistant)
+        #expect(session.turns.last?.content == "Added it. Anything else?")
+        #expect(session.turns.last?.isSynthetic == false)
+
+        let resumeRequest = try #require(client.receivedCalls.last)
+        #expect(resumeRequest.messages.last?.content.contains("APPLIED") == true)
+    }
+
+    @Test func rejectingResumesWithoutApplyingAnything() async throws {
+        let session = ChatSessionModel()
+        let client = FakeChatCompletionClient(outcomes: [
+            .toolCalls([ToolCall(id: "c1", name: "propose_add_deadline", argumentsJSON: "{}")]),
+            .text("No problem, left it alone."),
+        ])
+        let container = try PersistenceController.makeContainer(inMemory: true, storeNamePrefix: "SessionReject-\(UUID().uuidString)")
+        let context = CoachToolContext(modelContext: container.mainContext)
+
+        await session.send("add a deadline", chatClient: client, tools: [StubWriteTool()], toolContext: context) { _ in [] }
+        let draft = try #require(session.pendingWrites.first)
+        await session.resolve(draft, approved: false, chatClient: client, tools: [StubWriteTool()], toolContext: context)
+
+        // Nothing was written: the store holds no Deadline.
+        let stored = try container.mainContext.fetch(FetchDescriptor<Deadline>())
+        #expect(stored.isEmpty)
+        #expect(session.turns.last?.content == "No problem, left it alone.")
+
+        // The model was told it was declined, not that it succeeded.
+        let resumeRequest = try #require(client.receivedCalls.last)
+        #expect(resumeRequest.messages.last?.content.contains("DECLINED by the user") == true)
+    }
+
+    @Test func aFailedApplyIsReportedToBothTheUserAndTheModel() async throws {
+        let session = ChatSessionModel()
+        let client = FakeChatCompletionClient(outcomes: [
+            .toolCalls([ToolCall(id: "c1", name: "propose_add_deadline", argumentsJSON: "{}")]),
+            .text("That didn't work — want me to try again?"),
+        ])
+        let container = try PersistenceController.makeContainer(inMemory: true, storeNamePrefix: "SessionFail-\(UUID().uuidString)")
+        let context = CoachToolContext(modelContext: container.mainContext)
+
+        await session.send("add a deadline", chatClient: client, tools: [StubWriteTool()], toolContext: context) { _ in [] }
+        let draft = try #require(session.pendingWrites.first)
+        // The stub drafts an empty payload, which the real add-deadline executor rejects.
+        let error = await session.resolve(
+            draft,
+            approved: true,
+            chatClient: client,
+            tools: [StubWriteTool()],
+            toolContext: context
+        )
+
+        let message = try #require(error)
+        #expect(message.contains("Couldn't apply"))
+        // The card is not left stranded: the model hears about the failure and can re-propose.
+        #expect(session.pendingWrites.isEmpty)
+        let resumeRequest = try #require(client.receivedCalls.last)
+        #expect(resumeRequest.messages.last?.content.contains("FAILED TO APPLY") == true)
+    }
+
+    @Test func aMultiDraftBatchResumesOnceAfterTheLastDecision() async throws {
+        let session = ChatSessionModel()
+        let client = FakeChatCompletionClient(outcomes: [
+            .toolCalls([
+                ToolCall(id: "c1", name: "propose_add_deadline", argumentsJSON: "{}"),
+                ToolCall(id: "c2", name: "propose_add_deadline", argumentsJSON: "{}"),
+            ]),
+            .text("All done."),
+        ])
+        let container = try PersistenceController.makeContainer(inMemory: true, storeNamePrefix: "SessionBatch-\(UUID().uuidString)")
+        let context = CoachToolContext(modelContext: container.mainContext)
+
+        await session.send("add two deadlines", chatClient: client, tools: [StubWriteTool()], toolContext: context) { _ in [] }
+        #expect(session.pendingWrites.count == 2)
+
+        let callsAfterSend = client.receivedCalls.count
+        let first = try #require(session.pendingWrites.first)
+        await session.resolve(first, approved: false, chatClient: client, tools: [StubWriteTool()], toolContext: context)
+        // One draft still outstanding — the model must not be resumed mid-batch.
+        #expect(client.receivedCalls.count == callsAfterSend)
+        #expect(session.pendingWrites.count == 1)
+
+        let second = try #require(session.pendingWrites.first)
+        await session.resolve(second, approved: false, chatClient: client, tools: [StubWriteTool()], toolContext: context)
+        #expect(client.receivedCalls.count == callsAfterSend + 1)
+        #expect(session.turns.last?.content == "All done.")
+    }
+
+    @Test func resetDropsUnreviewedDrafts() async throws {
+        let session = ChatSessionModel()
+        let client = FakeChatCompletionClient(outcomes: [
+            .toolCalls([ToolCall(id: "c1", name: "propose_add_deadline", argumentsJSON: "{}")]),
+        ])
+        let container = try PersistenceController.makeContainer(inMemory: true, storeNamePrefix: "SessionReset-\(UUID().uuidString)")
+
+        await session.send(
+            "add a deadline",
+            chatClient: client,
+            tools: [StubWriteTool()],
+            toolContext: CoachToolContext(modelContext: container.mainContext)
+        ) { _ in [] }
+        #expect(session.pendingWrites.count == 1)
+
+        session.reset()
+
+        #expect(session.turns.isEmpty)
+        #expect(session.pendingWrites.isEmpty)
+    }
+
+    @Test func syntheticNarrationIsNotResentToTheModelAsSomethingItSaid() async throws {
+        let session = ChatSessionModel()
+        let client = FakeChatCompletionClient(outcomes: [
+            .toolCalls([ToolCall(id: "c1", name: "propose_add_deadline", argumentsJSON: "{}")]),
+            .text("second answer"),
+        ])
+        let container = try PersistenceController.makeContainer(inMemory: true, storeNamePrefix: "SessionSynthetic-\(UUID().uuidString)")
+        let context = CoachToolContext(modelContext: container.mainContext)
+
+        await session.send("add a deadline", chatClient: client, tools: [StubWriteTool()], toolContext: context) { _ in [] }
+        session.discardPendingWrites()
+        await session.send("never mind, what's due?", chatClient: client, toolContext: context) { _ in [] }
+
+        let lastRequest = try #require(client.receivedCalls.last)
+        #expect(!lastRequest.messages.contains { $0.content.contains("prepared a change for your review") })
+    }
+}
+
+/// A read tool for exercising activity reporting through the session.
+private struct StubReadTool: CoachTool {
+    let name = "search_notes"
+    var spec: ToolSpec {
+        ToolSpec(name: name, description: "searches", parametersJSONSchema: "{}")
+    }
+
+    var requiresConfirmation: Bool {
+        false
+    }
+
+    func run(argumentsJSON _: String, context _: CoachToolContext) async throws -> CoachToolResult {
+        .observation("found nothing in particular")
     }
 }
 
 /// A write tool for exercising `ChatSessionModel`'s pending-write surfacing.
+///
+/// The default empty payload is deliberately one the real `PendingWriteExecutor` rejects,
+/// which is what the failed-apply test relies on; tests that need the apply to SUCCEED
+/// pass a valid `payloadJSON`.
 private struct StubWriteTool: CoachTool {
+    var payloadJSON: String = "{}"
+
     let name = "propose_add_deadline"
     var spec: ToolSpec {
         ToolSpec(name: name, description: "drafts a deadline", parametersJSONSchema: "{}")
@@ -226,7 +435,7 @@ private struct StubWriteTool: CoachTool {
     }
 
     func run(argumentsJSON _: String, context _: CoachToolContext) async throws -> CoachToolResult {
-        .pendingWrite(PendingWrite(kind: .addDeadline, payloadJSON: "{}", summary: "Add deadline"))
+        .pendingWrite(PendingWrite(kind: .addDeadline, payloadJSON: payloadJSON, summary: "Add deadline"))
     }
 }
 

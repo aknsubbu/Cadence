@@ -106,10 +106,10 @@ struct CoachToolLoopTests {
         let client = FakeChatCompletionClient(responses: ["plain answer"])
         let loop = CoachToolLoop(client: client, tools: [])
 
-        let outcome = try await loop.run(messages: [ChatMessage(role: .user, content: "hi")])
+        let result = try await loop.run(messages: [ChatMessage(role: .user, content: "hi")])
 
-        guard case let .message(text) = outcome else {
-            Issue.record("Expected .message, got \(outcome)")
+        guard case let .message(text) = result.outcome else {
+            Issue.record("Expected .message, got \(result.outcome)")
             return
         }
         #expect(text == "plain answer")
@@ -126,10 +126,10 @@ struct CoachToolLoopTests {
         ])
         let loop = CoachToolLoop(client: client, tools: [readTool])
 
-        let outcome = try await loop.run(messages: [ChatMessage(role: .user, content: "q")], context: makeContext())
+        let result = try await loop.run(messages: [ChatMessage(role: .user, content: "q")], context: makeContext())
 
-        guard case let .message(text) = outcome else {
-            Issue.record("Expected .message, got \(outcome)")
+        guard case let .message(text) = result.outcome else {
+            Issue.record("Expected .message, got \(result.outcome)")
             return
         }
         #expect(text == "here is the answer")
@@ -151,10 +151,10 @@ struct CoachToolLoopTests {
         ])
         let loop = CoachToolLoop(client: client, tools: [FakeWriteTool()])
 
-        let outcome = try await loop.run(messages: [ChatMessage(role: .user, content: "add a deadline")], context: makeContext())
+        let result = try await loop.run(messages: [ChatMessage(role: .user, content: "add a deadline")], context: makeContext())
 
-        guard case let .pendingWrites(writes) = outcome else {
-            Issue.record("Expected .pendingWrites, got \(outcome)")
+        guard case let .pendingWrites(writes) = result.outcome else {
+            Issue.record("Expected .pendingWrites, got \(result.outcome)")
             return
         }
         #expect(writes.count == 1)
@@ -171,10 +171,10 @@ struct CoachToolLoopTests {
         ])
         let loop = CoachToolLoop(client: client, tools: [FakeReadTool()])
 
-        let outcome = try await loop.run(messages: [ChatMessage(role: .user, content: "q")], context: makeContext())
+        let result = try await loop.run(messages: [ChatMessage(role: .user, content: "q")], context: makeContext())
 
-        guard case let .message(text) = outcome else {
-            Issue.record("Expected .message, got \(outcome)")
+        guard case let .message(text) = result.outcome else {
+            Issue.record("Expected .message, got \(result.outcome)")
             return
         }
         #expect(text == "recovered")
@@ -190,10 +190,10 @@ struct CoachToolLoopTests {
         ])
         let loop = CoachToolLoop(client: client, tools: [ThrowingTool()])
 
-        let outcome = try await loop.run(messages: [ChatMessage(role: .user, content: "q")], context: makeContext())
+        let result = try await loop.run(messages: [ChatMessage(role: .user, content: "q")], context: makeContext())
 
-        guard case let .message(text) = outcome else {
-            Issue.record("Expected .message, got \(outcome)")
+        guard case let .message(text) = result.outcome else {
+            Issue.record("Expected .message, got \(result.outcome)")
             return
         }
         #expect(text == "moved on")
@@ -209,10 +209,10 @@ struct CoachToolLoopTests {
         let loop = CoachToolLoop(client: client, tools: [FakeReadTool()])
 
         // No context supplied even though a tool call comes back.
-        let outcome = try await loop.run(messages: [ChatMessage(role: .user, content: "q")], context: nil)
+        let result = try await loop.run(messages: [ChatMessage(role: .user, content: "q")], context: nil)
 
-        guard case .message = outcome else {
-            Issue.record("Expected .message, got \(outcome)")
+        guard case .message = result.outcome else {
+            Issue.record("Expected .message, got \(result.outcome)")
             return
         }
         let toolMessage = client.receivedCalls[1].messages.first { $0.role == .tool }
@@ -224,15 +224,159 @@ struct CoachToolLoopTests {
         let client = FakeChatCompletionClient(outcomes: [.toolCalls([call("read_tool")])])
         let loop = CoachToolLoop(client: client, tools: [FakeReadTool()], maxIterations: 3)
 
-        let outcome = try await loop.run(messages: [ChatMessage(role: .user, content: "q")], context: makeContext())
+        let result = try await loop.run(messages: [ChatMessage(role: .user, content: "q")], context: makeContext())
 
-        guard case .message = outcome else {
-            Issue.record("Expected .message fallback, got \(outcome)")
+        guard case .message = result.outcome else {
+            Issue.record("Expected .message fallback, got \(result.outcome)")
             return
         }
         // 3 in-budget iterations + 1 forced final (no-tools) call.
         #expect(client.receivedCalls.count == 4)
         // The forced final call offers no tools.
         #expect(client.receivedCalls.last?.tools.isEmpty == true)
+    }
+
+    // MARK: - Activity reporting
+
+    @Test func activityDescribesEachToolCallInOrder() async throws {
+        let client = FakeChatCompletionClient(outcomes: [
+            .toolCalls([
+                ToolCall(id: "c1", name: "search_notes", argumentsJSON: #"{"query":"backprop"}"#),
+                ToolCall(id: "c2", name: "read_tool", argumentsJSON: #"{"path":"ML/Notes/a.md"}"#),
+            ]),
+            .text("done"),
+        ])
+        let loop = CoachToolLoop(
+            client: client,
+            tools: [FakeReadTool(name: "search_notes"), FakeReadTool()]
+        )
+
+        let result = try await loop.run(messages: [ChatMessage(role: .user, content: "q")], context: makeContext())
+
+        #expect(result.activity == ["Search notes \u{00B7} backprop", "Read tool \u{00B7} ML/Notes/a.md"])
+    }
+
+    @Test func activityMarksAFailedToolRatherThanHidingIt() async throws {
+        let client = FakeChatCompletionClient(outcomes: [
+            .toolCalls([call("flaky_tool")]),
+            .text("moved on"),
+        ])
+        let loop = CoachToolLoop(client: client, tools: [ThrowingTool()])
+
+        let result = try await loop.run(messages: [ChatMessage(role: .user, content: "q")], context: makeContext())
+
+        #expect(result.activity == ["Flaky tool (failed)"])
+    }
+
+    @Test func answeringWithoutToolsReportsNoActivity() async throws {
+        let client = FakeChatCompletionClient(responses: ["plain answer"])
+        let loop = CoachToolLoop(client: client, tools: [])
+
+        let result = try await loop.run(messages: [ChatMessage(role: .user, content: "hi")])
+
+        #expect(result.activity.isEmpty)
+    }
+
+    // MARK: - Resume after the review gate
+
+    @Test func pausedTurnCarriesTheWorkingTranscriptForResume() async throws {
+        let client = FakeChatCompletionClient(outcomes: [
+            .toolCalls([call("propose_add_deadline")]),
+            .text("unreached"),
+        ])
+        let loop = CoachToolLoop(client: client, tools: [FakeWriteTool()])
+
+        let result = try await loop.run(messages: [ChatMessage(role: .user, content: "add PS3")], context: makeContext())
+
+        // The transcript must include the assistant's tool-call turn and the drafted
+        // acknowledgement, or resuming would make the model re-do the same work.
+        #expect(result.messages.contains { $0.role == .assistant && !$0.toolCalls.isEmpty })
+        #expect(result.messages.contains { $0.role == .tool && $0.content.contains("Drafted") })
+    }
+
+    @Test func resumeTellsTheModelWhatWasAppliedAndContinues() async throws {
+        let client = FakeChatCompletionClient(outcomes: [
+            .toolCalls([call("propose_add_deadline")]),
+            .text("Added PS3. Anything else?"),
+        ])
+        let loop = CoachToolLoop(client: client, tools: [FakeWriteTool()])
+        let context = try makeContext()
+
+        let paused = try await loop.run(messages: [ChatMessage(role: .user, content: "add PS3")], context: context)
+        guard case let .pendingWrites(writes) = paused.outcome else {
+            Issue.record("Expected .pendingWrites, got \(paused.outcome)")
+            return
+        }
+
+        let resumed = try await loop.resume(
+            messages: paused.messages,
+            decisions: [.init(summary: writes[0].summary, approved: true)],
+            activity: paused.activity,
+            context: context
+        )
+
+        guard case let .message(text) = resumed.outcome else {
+            Issue.record("Expected .message, got \(resumed.outcome)")
+            return
+        }
+        #expect(text == "Added PS3. Anything else?")
+
+        // The resumed request carries the decision, and the earlier tool exchange with it.
+        let resumeRequest = try #require(client.receivedCalls.last)
+        let decisionMessage = try #require(resumeRequest.messages.last)
+        #expect(decisionMessage.role == .user)
+        #expect(decisionMessage.content.contains("APPLIED: Add deadline: PS3"))
+        #expect(resumeRequest.messages.contains { $0.role == .assistant && !$0.toolCalls.isEmpty })
+    }
+
+    @Test func resumeCarriesThePausedTurnsActivityForward() async throws {
+        let client = FakeChatCompletionClient(outcomes: [
+            .toolCalls([call("propose_add_deadline", args: #"{"title":"PS3"}"#)]),
+            .text("done"),
+        ])
+        let loop = CoachToolLoop(client: client, tools: [FakeWriteTool()])
+        let context = try makeContext()
+
+        let paused = try await loop.run(messages: [ChatMessage(role: .user, content: "add PS3")], context: context)
+        let resumed = try await loop.resume(
+            messages: paused.messages,
+            decisions: [.init(summary: "Add deadline: PS3", approved: true)],
+            activity: paused.activity,
+            context: context
+        )
+
+        // The whole turn's tool use stays visible, not just what happened after the gate.
+        #expect(resumed.activity == ["Propose add deadline \u{00B7} PS3"])
+    }
+
+    @Test func decisionReportDistinguishesDeclinedFromFailed() {
+        let report = CoachToolLoop.decisionReport([
+            .init(summary: "Add deadline: PS3", approved: true),
+            .init(summary: "Write note: notes.md", approved: false),
+            .init(summary: "Commit vault", approved: true, failure: "not a git repo"),
+        ])
+
+        #expect(report.contains("APPLIED: Add deadline: PS3"))
+        #expect(report.contains("DECLINED by the user: Write note: notes.md"))
+        #expect(report.contains("FAILED TO APPLY: Commit vault \u{2014} not a git repo"))
+        // The anti-duplicate instruction is the point of the report, not decoration.
+        #expect(report.contains("Do not re-propose anything marked APPLIED"))
+    }
+
+    @Test func resumeWithNoDecisionsStillContinuesRatherThanHanging() async throws {
+        let client = FakeChatCompletionClient(outcomes: [.text("ok, what next?")])
+        let loop = CoachToolLoop(client: client, tools: [FakeWriteTool()])
+
+        let resumed = try await loop.resume(
+            messages: [ChatMessage(role: .user, content: "earlier")],
+            decisions: [],
+            context: makeContext()
+        )
+
+        guard case let .message(text) = resumed.outcome else {
+            Issue.record("Expected .message, got \(resumed.outcome)")
+            return
+        }
+        #expect(text == "ok, what next?")
     }
 }

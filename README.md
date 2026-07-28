@@ -41,7 +41,7 @@ Cadence's AI features are a hybrid, fully-local-by-default architecture — see 
 - **Embeddings** run in-process via `mlx-swift-lm` (Apple MLX) — every note save is chunked, tagged, and embedded on-device, no network hop.
 - **Chat** is BYOK/BYOM: point it at a local oMLX server (an external inference app, not launched or supervised by Cadence — no API key, nothing leaves your Mac) or a cloud OpenAI-compatible provider (Groq, OpenAI, or a custom endpoint) using your own API key, stored in the Keychain — never in a plaintext preference file.
 - **Retrieval** is hybrid: SQL pre-filter (course/tag/type/date) → FTS5 keyword match + `sqlite-vec` cosine similarity → reciprocal-rank-fusion merge, grouped by source file.
-- **Everything the AI can do today is read-only.** The current sidebar chat and Search tab only read from the index; there is no tool-calling loop and no path for the model to write to the vault. That "propose → review → commit" write-safety layer (§5 of the AI spec) is future work.
+- **The AI can propose writes, but never make them unilaterally.** The Cadence Coach tool loop (§3.6) is built: 22 typed tools — reads auto-run, writes produce a `PendingWrite` draft and pause. Nothing reaches disk or SwiftData until you approve the draft in the chat panel, at which point the write goes through the same File/Version layers the UI uses. Approving or rejecting resumes the model so it learns the outcome and can continue a multi-step task. Every tool call the Coach makes is shown as an activity chip — nothing happens invisibly.
 - The MLX embedding path requires **Apple Silicon**.
 
 ## Project structure
@@ -132,6 +132,8 @@ Not covered by unit tests (by design, not oversight): the SwiftData model defini
 
 - **CloudKit sync isn't enabled.** The model layer is split for it (see "Sync" above) but `PersistenceController` never sets `cloudKitDatabase`, and there's no iCloud entitlement in the project — this is the one piece of spec §3.11/§8 Sprint 8 that's modeled but not switched on.
 - **Import-back of exported files isn't built yet.** `course.yaml`, `deadlines.json`, and `topics.json` are written on every commit, but reading them back into SwiftData (e.g. to rebuild the store from a fresh clone of the vault) is still future work — see the "Reader still deferred" notes in `docs/on-disk-format.md`.
-- **AI features are read-only.** No tool-calling loop, no `propose_*` writes, no deadline extraction from syllabi, no note→topic suggestions yet — all Tier 3 in the AI spec.
+- **Chat is session-only.** Conversations are held in memory and discarded on relaunch; there is one thread at a time and no way to name, revisit, or persist it.
+- **Some AI features are still unbuilt:** deadline extraction from syllabi, note→topic suggestions, and backlink-aware review questions (AI spec §3.3, §3.4, §3.7).
 - **No periodic `.ics` re-sync, no CLI companion, no command palette** — all Tier 2/3 items in the main spec, not yet built.
+- **No concept of an academic term.** Sessions are weekday + time with no date range, so a finished course keeps meeting forever and notifications fire through holidays.
 - **Two separate git repos, never to be confused:** this dev repo (the app's own source) and the user's vault repo (a completely separate, user-configured folder the *app* manages at runtime). See `CLAUDE.md` for the full rule.

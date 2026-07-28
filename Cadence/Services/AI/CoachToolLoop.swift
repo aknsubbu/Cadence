@@ -22,8 +22,15 @@
 //  model. Write tools return a `PendingWrite` DRAFT — nothing touches disk/SwiftData. The
 //  loop STOPS as soon as a batch produces any drafts and hands them back as
 //  `.pendingWrites`, so the UI can run the propose → review → commit gate before the
-//  conversation continues. Phase A does not resume the model after approval (see the
-//  CONTINUATION note on `Outcome`); that seam is Phase B1's.
+//  conversation continues.
+//
+//  RESUMING AFTER THE GATE. `run` returns a `TurnResult`, which carries the working
+//  message array alongside the outcome. Once the user has approved or rejected the drafts,
+//  `resume` feeds those decisions back in and drives the same cycle onward, so the model
+//  learns what actually happened and can chain further steps ("add these three deadlines,
+//  then commit"). Before this existed the conversation simply dead-ended at the review
+//  card: `Outcome.pendingWrites` carried only the drafts, the in-progress messages were
+//  discarded, and the model was never told the outcome of its own proposal.
 //
 
 import Foundation
@@ -141,15 +148,43 @@ struct CoachToolLoop {
         /// The model produced a final text answer.
         case message(String)
         /// The model proposed one or more writes; the loop paused for the review gate
-        /// (spec §5) instead of applying them or continuing.
-        ///
-        /// CONTINUATION SEAM (Phase B1): this case carries only the drafts, not the
-        /// in-progress message history (the assistant's `tool_calls` turn + any read
-        /// observations from the same batch). Phase A's flow is propose-then-stop; if B1
-        /// wants the model to RESUME after approval ("deadline added, anything else?"), it
-        /// must thread that message array through here — it's not a bug that it's absent,
-        /// it's the documented scope line.
+        /// (spec §5) instead of applying them or continuing. Pass the enclosing
+        /// `TurnResult.messages` back to `resume` once the user has decided.
         case pendingWrites([PendingWrite])
+    }
+
+    /// One turn's full result: how it resolved, what it did on the way, and enough state to
+    /// pick the conversation back up.
+    struct TurnResult {
+        let outcome: Outcome
+        /// Human-readable descriptions of every tool call that ran this turn, in order —
+        /// the chat panel's activity chips. Empty when the model answered without tools.
+        let activity: [String]
+        /// The working message array at the point the loop stopped: the caller's original
+        /// messages plus each assistant `tool_calls` turn and its tool observations.
+        /// `resume` needs this; a caller that only wants the answer can ignore it.
+        ///
+        /// This is deliberately the FULL array rather than just the new tail — the read
+        /// observations from a batch that also produced drafts are in here, and dropping
+        /// them would make the model re-run those reads after the gate.
+        let messages: [ChatMessage]
+    }
+
+    /// What the user decided about one drafted write, fed back to the model by `resume`.
+    struct WriteDecision: Sendable, Equatable {
+        /// The draft's one-line summary, matching `PendingWrite.summary`.
+        let summary: String
+        let approved: Bool
+        /// Set when an APPROVED write then failed to apply. The distinction matters to the
+        /// model: "rejected" means don't do it, "failed" means it was wanted but didn't
+        /// happen, and only the second is worth offering to retry.
+        let failure: String?
+
+        init(summary: String, approved: Bool, failure: String? = nil) {
+            self.summary = summary
+            self.approved = approved
+            self.failure = failure
+        }
     }
 
     let client: any ChatCompletionClient
@@ -177,8 +212,47 @@ struct CoachToolLoop {
         messages: [ChatMessage],
         context: CoachToolContext? = nil,
         temperature: Double? = nil
-    ) async throws -> Outcome {
+    ) async throws -> TurnResult {
+        try await drive(working: messages, activity: [], context: context, temperature: temperature)
+    }
+
+    /// Picks a paused turn back up after the review gate (spec §5).
+    ///
+    /// Feeds the user's decisions in as a plain `.user` message rather than as more tool
+    /// results: the assistant's original `tool_calls` were already answered when the drafts
+    /// were created (each got a "Drafted: … awaiting confirmation" observation), so
+    /// answering them a second time would be a malformed exchange. What the model needs now
+    /// is simply the news of what the human decided.
+    ///
+    /// - Parameters:
+    ///   - messages: `TurnResult.messages` from the paused turn.
+    ///   - decisions: one per draft that was surfaced. An empty array still resumes — the
+    ///     model is told nothing was decided, which beats hanging.
+    ///   - activity: the paused turn's activity, so the resumed result reports the whole
+    ///     turn's tool use rather than only what happened after the gate.
+    @MainActor
+    func resume(
+        messages: [ChatMessage],
+        decisions: [WriteDecision],
+        activity: [String] = [],
+        context: CoachToolContext? = nil,
+        temperature: Double? = nil
+    ) async throws -> TurnResult {
         var working = messages
+        working.append(ChatMessage(role: .user, content: Self.decisionReport(decisions)))
+        return try await drive(working: working, activity: activity, context: context, temperature: temperature)
+    }
+
+    /// The shared model ↔ tools cycle behind both `run` and `resume`.
+    @MainActor
+    private func drive(
+        working initial: [ChatMessage],
+        activity initialActivity: [String],
+        context: CoachToolContext?,
+        temperature: Double?
+    ) async throws -> TurnResult {
+        var working = initial
+        var activity = initialActivity
         let specs = tools.map(\.spec)
 
         for _ in 0 ..< max(1, maxIterations) {
@@ -186,7 +260,7 @@ struct CoachToolLoop {
 
             switch outcome {
             case let .text(text):
-                return .message(text)
+                return TurnResult(outcome: .message(text), activity: activity, messages: working)
 
             case let .toolCalls(calls):
                 // Record the assistant's tool-call turn so the follow-up tool results have
@@ -195,8 +269,15 @@ struct CoachToolLoop {
 
                 var pending: [PendingWrite] = []
                 for call in calls {
-                    let (message, draft) = await handle(call: call, context: context)
+                    let (message, draft, failed) = await handle(call: call, context: context)
                     working.append(message)
+                    activity.append(
+                        CoachToolActivity.describe(
+                            toolName: call.name,
+                            argumentsJSON: call.argumentsJSON,
+                            failed: failed
+                        )
+                    )
                     if let draft {
                         pending.append(draft)
                     }
@@ -204,7 +285,7 @@ struct CoachToolLoop {
 
                 // Any drafts → pause for the review gate before looping back to the model.
                 if !pending.isEmpty {
-                    return .pendingWrites(pending)
+                    return TurnResult(outcome: .pendingWrites(pending), activity: activity, messages: working)
                 }
                 // Otherwise (all reads) continue: the model sees the observations next turn.
             }
@@ -214,41 +295,77 @@ struct CoachToolLoop {
         let final = try await client.complete(messages: working, tools: [], temperature: temperature)
         switch final {
         case let .text(text):
-            return .message(text)
+            return TurnResult(outcome: .message(text), activity: activity, messages: working)
         case .toolCalls:
             // Still trying to call tools with none offered — give the user something
             // rather than throwing away the whole turn.
-            return .message("I wasn't able to finish that — I kept trying to take actions without reaching an answer.")
+            return TurnResult(
+                outcome: .message("I wasn't able to finish that — I kept trying to take actions without reaching an answer."),
+                activity: activity,
+                messages: working
+            )
         }
     }
 
-    /// Runs one tool call, returning the `.tool`-role message to feed back plus an
-    /// optional draft. Every branch produces a tool message so each `ToolCall.id` gets a
-    /// matching response (some providers reject a follow-up otherwise).
+    /// The review-gate outcome, as prose for the model.
+    ///
+    /// Spells out the three states separately (applied / declined / failed) and closes with
+    /// an explicit instruction not to re-propose what already landed — without it a model
+    /// that sees "the user approved X" plausibly reads its own job as still undone and
+    /// drafts X again, which would put a duplicate straight back in front of the user.
+    static func decisionReport(_ decisions: [WriteDecision]) -> String {
+        guard !decisions.isEmpty else {
+            return "The proposed changes were dismissed without a decision. Do not re-propose them; ask what the user would like to do instead."
+        }
+
+        var lines = ["Review gate results for the changes you proposed:"]
+        for decision in decisions {
+            if let failure = decision.failure {
+                lines.append("- FAILED TO APPLY: \(decision.summary) — \(failure). The user wanted this; it did not happen.")
+            } else if decision.approved {
+                lines.append("- APPLIED: \(decision.summary)")
+            } else {
+                lines.append("- DECLINED by the user: \(decision.summary)")
+            }
+        }
+        lines.append(
+            "Continue. Do not re-propose anything marked APPLIED — it is already done. "
+                + "Do not re-propose anything DECLINED unless the user asks again. "
+                + "You may retry a FAILED item if the reason looks recoverable. "
+                + "If there is nothing left to do, briefly confirm what changed."
+        )
+        return lines.joined(separator: "\n")
+    }
+
+    /// Runs one tool call, returning the `.tool`-role message to feed back, an optional
+    /// draft, and whether the call failed (which only affects the activity chip — the
+    /// model learns about the failure from the observation text). Every branch produces a
+    /// tool message so each `ToolCall.id` gets a matching response (some providers reject
+    /// a follow-up otherwise).
     @MainActor
     private func handle(
         call: ToolCall,
         context: CoachToolContext?
-    ) async -> (message: ChatMessage, draft: PendingWrite?) {
+    ) async -> (message: ChatMessage, draft: PendingWrite?, failed: Bool) {
         guard let tool = tools.first(where: { $0.name == call.name }) else {
-            return (toolMessage("Unknown tool \"\(call.name)\".", for: call), nil)
+            return (toolMessage("Unknown tool \"\(call.name)\".", for: call), nil, true)
         }
         guard let context else {
-            return (toolMessage("Tool \"\(call.name)\" is unavailable right now.", for: call), nil)
+            return (toolMessage("Tool \"\(call.name)\" is unavailable right now.", for: call), nil, true)
         }
 
         do {
             let result = try await tool.run(argumentsJSON: call.argumentsJSON, context: context)
             switch result {
             case let .observation(text):
-                return (toolMessage(text, for: call), nil)
+                return (toolMessage(text, for: call), nil, false)
             case let .pendingWrite(draft):
                 // The draft is surfaced separately; the model still gets an acknowledgement
                 // keyed to this call id in case the loop ever replays the exchange.
-                return (toolMessage("Drafted: \(draft.summary). Awaiting the user's confirmation.", for: call), draft)
+                return (toolMessage("Drafted: \(draft.summary). Awaiting the user's confirmation.", for: call), draft, false)
             }
         } catch {
-            return (toolMessage("Tool \"\(call.name)\" failed: \(error.localizedDescription)", for: call), nil)
+            return (toolMessage("Tool \"\(call.name)\" failed: \(error.localizedDescription)", for: call), nil, true)
         }
     }
 

@@ -56,15 +56,18 @@ struct SidebarChatView: View {
 
     @State private var session = ChatSessionModel()
     @State private var inputText = ""
-    /// Drafts awaiting the propose → review → commit gate (spec §5), surfaced by
-    /// `ChatSessionModel.send`'s `onPendingWrites` callback. Rendered as review cards
-    /// appended after the transcript (the loop always stops on a proposal, so they're
-    /// always chronologically last) and removed once the user acts on them.
-    @State private var pendingWrites: [PendingWrite] = []
-    /// Set when `PendingWriteExecutor.apply` throws on Approve — surfaced as a plain
-    /// inline banner rather than silently dropping the card, since a failed write must
-    /// stay visible to the user (spec §5: nothing the AI does should be invisible).
+    /// Set when applying an approved draft fails — surfaced as a plain inline banner, since
+    /// a failed write must stay visible to the user (spec §5: nothing the AI does should be
+    /// invisible). The card itself is not kept: `ChatSessionModel.resolve` reports the
+    /// failure to the model instead, which can re-propose a corrected draft (see its doc).
     @State private var actionError: String?
+
+    /// Drafts awaiting the review gate. Read from the session rather than mirrored into
+    /// local state — the session needs them anyway to know when a batch is fully decided
+    /// and the paused turn can resume, and two copies would drift.
+    private var pendingWrites: [PendingWrite] {
+        session.pendingWrites
+    }
 
     private let aiSettings = AIModelSettingsStore()
     private let obsidianStore = ObsidianSettingsStore()
@@ -139,7 +142,6 @@ struct SidebarChatView: View {
 
                 Button {
                     session.reset()
-                    pendingWrites.removeAll()
                     actionError = nil
                 } label: {
                     Image(systemName: "square.and.pencil")
@@ -247,8 +249,8 @@ struct SidebarChatView: View {
                     ForEach(pendingWrites) { write in
                         PendingWriteReviewCard(
                             write: write,
-                            onApprove: { approve(write) },
-                            onReject: { reject(write) }
+                            onApprove: { resolve(write, approved: true) },
+                            onReject: { resolve(write, approved: false) }
                         )
                         .id(write.id)
                     }
@@ -362,12 +364,11 @@ struct SidebarChatView: View {
         .help("Copy this answer")
     }
 
-    /// Subdued, non-interactive row of tool-call activity (e.g. "Searched notes for
-    /// backprop") that ran before this assistant turn — same visual slot family as
-    /// `citationChips` below, but plain text rather than buttons since there's nothing to
-    /// tap through to. Currently never populated (`ChatTurn.activity` has no producer
-    /// yet — see its header); the render path exists so activity shows up as soon as one
-    /// does.
+    /// Subdued, non-interactive row of tool-call activity (e.g. "Search notes · backprop")
+    /// that ran before this assistant turn — same visual slot family as `citationChips`
+    /// below, but plain text rather than buttons since there's nothing to tap through to.
+    /// Populated from `CoachToolLoop.TurnResult.activity`, so what the Coach actually did
+    /// is visible rather than implied by a change appearing out of nowhere.
     private func activityChips(_ activity: [String]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
@@ -479,38 +480,41 @@ struct SidebarChatView: View {
                 chatClient: chatClient,
                 vaultContext: vaultContext,
                 tools: tools,
-                toolContext: toolContext,
-                onPendingWrites: { writes in
-                    pendingWrites.append(contentsOf: writes)
-                }
+                toolContext: toolContext
             ) { query in
                 try await notesIndex.hybridSearch(query: query, filters: .init())
             }
         }
     }
 
-    /// Applies the draft through `PendingWriteExecutor` — the real file write / SwiftData
-    /// insert through the existing File/Version layers, then whatever debounced git commit
-    /// that write triggers (spec §3.12) — and only removes the card once that succeeds. A
-    /// failing apply leaves the card in place and surfaces `actionError` rather than
-    /// silently discarding a write the user approved.
-    private func approve(_ write: PendingWrite) {
+    /// Approves or rejects one draft through `ChatSessionModel.resolve`, which applies it
+    /// (via `PendingWriteExecutor`, through the existing File/Version layers) and then
+    /// resumes the model once the whole batch is decided, so the conversation continues
+    /// instead of dead-ending at the review card.
+    ///
+    /// Rejecting never touched disk/SwiftData in the first place — the draft was never
+    /// inserted into a `ModelContext` (see `PendingWrite.swift`'s header) — so for that
+    /// path discarding it is the entire action.
+    private func resolve(_ write: PendingWrite, approved: Bool) {
+        let chatConfig = aiSettings.currentChatConfig()
+        guard let chatClient = try? RotatingAPIKeyChatClient(
+            endpoint: chatConfig.endpoint,
+            model: chatConfig.model,
+            provider: aiSettings.provider,
+            apiKeys: chatConfig.apiKeys
+        ) else { return }
+
+        let tools = coachTools
         let context = coachToolContext
         Task {
-            do {
-                try await PendingWriteExecutor.apply(write, context: context)
-                pendingWrites.removeAll { $0.id == write.id }
-            } catch {
-                actionError = "Couldn't apply \"\(write.summary)\": \(error.localizedDescription)"
-            }
+            actionError = await session.resolve(
+                write,
+                approved: approved,
+                chatClient: chatClient,
+                tools: tools,
+                toolContext: context
+            )
         }
-    }
-
-    /// Rejecting never touched disk/SwiftData in the first place (the draft was never
-    /// inserted into a `ModelContext` — see `PendingWrite.swift`'s header), so discarding
-    /// the card from view is the entire action.
-    private func reject(_ write: PendingWrite) {
-        pendingWrites.removeAll { $0.id == write.id }
     }
 
     private func openInObsidian(_ group: HybridSearchService.ResultGroup) {
