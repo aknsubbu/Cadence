@@ -9,6 +9,7 @@
 //
 
 @testable import Cadence
+import Foundation
 import Testing
 
 struct ChatSystemPromptBuilderTests {
@@ -42,6 +43,54 @@ struct ChatSystemPromptBuilderTests {
         let prompt = ChatSystemPromptBuilder.build(vaultContext: "", noteContext: "")
         #expect(prompt.contains("READ-ONLY"))
         #expect(prompt.contains("cannot create, edit, delete, or schedule anything"))
+    }
+
+    @Test func coachSectionsDropTheReadOnlyClaimTheToolMenuContradicts() {
+        let prompt = ChatSystemPromptBuilder.build(
+            sections: ChatSystemPromptBuilder.coachSections,
+            vaultContext: "",
+            noteContext: ""
+        )
+        // Telling a model it has READ-ONLY access while handing it 12 propose_* tools
+        // makes it decline its own tool menu. That claim must be gone, not supplemented.
+        #expect(!prompt.contains("READ-ONLY"))
+        #expect(!prompt.contains("cannot create, edit, delete, or schedule anything"))
+        #expect(prompt.contains("## Taking action"))
+    }
+
+    @Test func writeGateForbidsClaimingAProposalIsAlreadyDone() {
+        let prompt = ChatSystemPromptBuilder.build(
+            sections: ChatSystemPromptBuilder.coachSections,
+            vaultContext: "",
+            noteContext: ""
+        )
+        // The dangerous failure isn't refusing to act, it's narrating a draft as complete.
+        #expect(prompt.contains("do NOT take effect"))
+        #expect(prompt.contains("waiting for their approval"))
+    }
+
+    @Test func pinnedContextIsOmittedEntirelyWhenEmpty() {
+        let prompt = ChatSystemPromptBuilder.build(vaultContext: "v", noteContext: "n")
+        #expect(!prompt.contains("Material the user attached"))
+
+        let blank = ChatSystemPromptBuilder.build(vaultContext: "v", noteContext: "n", pinnedContext: "   \n ")
+        #expect(!blank.contains("Material the user attached"))
+    }
+
+    @Test func pinnedContextComesAfterRetrievedNotesSoItReadsLast() {
+        let prompt = ChatSystemPromptBuilder.build(
+            vaultContext: "v",
+            noteContext: "retrieved stuff",
+            pinnedContext: "### Note: a.md\nattached body"
+        )
+        let notesAt = prompt.range(of: "## Notes relevant to this question")
+        let pinnedAt = prompt.range(of: "## Material the user attached")
+        #expect(notesAt != nil)
+        #expect(pinnedAt != nil)
+        if let notesAt, let pinnedAt {
+            #expect(notesAt.lowerBound < pinnedAt.lowerBound)
+        }
+        #expect(prompt.contains("attached body"))
     }
 
     @Test func customSectionsCanExtendWithoutLosingAssembly() {

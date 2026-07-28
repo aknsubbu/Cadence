@@ -449,8 +449,58 @@ struct SidebarChatView: View {
     /// The composer. `.roundedBorder` was the only rounded-border text field in
     /// the app, so the panel's most-used control was also its most off-theme one.
     private var inputBar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !slashCompletions.isEmpty {
+                slashCompletionMenu
+            }
+            composer
+        }
+    }
+
+    /// Kinds matching the `/` token being typed. Empty whenever the caret isn't inside a
+    /// directive's name, which is what hides the menu.
+    private var slashCompletions: [ChatSlashCommand.Kind] {
+        guard let prefix = ChatSlashCommand.completionPrefix(in: inputText) else { return [] }
+        return ChatSlashCommand.completions(matching: prefix)
+    }
+
+    /// Completion list for `/` directives. Clicking one fills the command in and leaves the
+    /// caret where the argument goes, so the user never has to remember the exact spelling.
+    private var slashCompletionMenu: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(slashCompletions, id: \.self) { kind in
+                Button {
+                    inputText = "/\(kind.rawValue) "
+                } label: {
+                    HStack(spacing: CadenceSpacing.sm) {
+                        Text("/\(kind.rawValue)")
+                            .font(CadenceFont.metric)
+                            .foregroundStyle(CadenceColor.accentText)
+                        Text(kind.summary)
+                            .font(CadenceFont.caption)
+                            .foregroundStyle(CadenceColor.textSecondary)
+                        Spacer(minLength: 0)
+                        Text(kind.argumentPlaceholder)
+                            .font(.caption2)
+                            .foregroundStyle(CadenceColor.textQuaternary)
+                    }
+                    .padding(.horizontal, CadenceSpacing.md)
+                    .padding(.vertical, CadenceSpacing.xs)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .cadenceHover(cornerRadius: 0)
+            }
+        }
+        .padding(.vertical, CadenceSpacing.xs)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CadenceColor.surfaceCard)
+        .overlay(alignment: .bottom) { CadenceDivider() }
+    }
+
+    private var composer: some View {
         HStack(alignment: .bottom, spacing: CadenceSpacing.sm) {
-            TextField("Ask about your notes…", text: $inputText, axis: .vertical)
+            TextField("Ask about your notes, or / to attach…", text: $inputText, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(CadenceFont.body)
                 .lineLimit(1 ... 5)
@@ -570,13 +620,23 @@ struct SidebarChatView: View {
         )
         let tools = coachTools
         let toolContext = coachToolContext
+        let directives = ChatSlashCommand.parse(text).directives
+        let vaultURL = vaultManager.currentVaultURL
         Task {
+            // Resolved before the turn starts, so the attached material is in the FIRST
+            // prompt rather than something the model has to go tool-hunting for.
+            let pinned = await ChatDirectiveResolver.resolve(
+                directives,
+                modelContext: modelContext,
+                vaultURL: vaultURL
+            )
             await session.send(
                 text,
                 chatClient: chatClient,
                 vaultContext: vaultContext,
                 tools: tools,
-                toolContext: toolContext
+                toolContext: toolContext,
+                pinnedContext: pinned
             ) { query in
                 try await notesIndex.hybridSearch(query: query, filters: .init())
             }

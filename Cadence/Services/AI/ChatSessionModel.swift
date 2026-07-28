@@ -208,36 +208,54 @@ final class ChatSessionModel {
     ///   - onPendingWrites: invoked when the model proposes writes (spec §5) instead of
     ///     answering, so the UI can run the propose → review → commit gate. `nil` on the
     ///     read-only path, where it can never fire.
+    ///   - pinnedContext: material the user attached with a `/` directive, already resolved
+    ///     by the caller (`ChatDirectiveResolver` needs a vault and a `ModelContext`, which
+    ///     is exactly the dependency this type stays free of so it can be tested without
+    ///     either).
     func send(
         _ text: String,
         chatClient: any ChatCompletionClient,
         vaultContext: String = "",
         tools: [CoachTool] = [],
         toolContext: CoachToolContext? = nil,
+        pinnedContext: String = "",
         onPendingWrites: (([PendingWrite]) -> Void)? = nil,
         retrieve: (String) async throws -> [HybridSearchService.ResultGroup]
     ) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
+        // The turn keeps the text the user actually typed, directives included, so the
+        // visible and persisted transcript matches what was asked. Only retrieval and the
+        // conversation title use the stripped form — searching the index for
+        // "/course ML what's due" would match on the directive, not the question.
+        let parsed = ChatSlashCommand.parse(trimmed)
+        let query = parsed.message.isEmpty ? trimmed : parsed.message
+
         turns.append(ChatTurn(role: .user, content: trimmed))
         // Name the conversation from its opening question, so the history list is
         // navigable before the user has thought about naming anything.
         if title.isEmpty {
-            title = ChatArchive.derivedTitle(fromFirstMessage: trimmed)
+            title = ChatArchive.derivedTitle(fromFirstMessage: query)
         }
 
         isResponding = true
         defer { isResponding = false }
 
         // Retrieval failure degrades to empty context rather than aborting the turn.
-        let citations = (try? await retrieve(trimmed)) ?? []
+        let citations = (try? await retrieve(query)) ?? []
 
         let contextMessage = ChatMessage(
             role: .system,
             content: ChatSystemPromptBuilder.build(
+                // Describe what the model can actually do. Handing it write tools while
+                // telling it that it can't take actions makes it decline its own tool menu.
+                sections: tools.isEmpty
+                    ? ChatSystemPromptBuilder.readOnlySections
+                    : ChatSystemPromptBuilder.coachSections,
                 vaultContext: vaultContext,
-                noteContext: Self.formatContext(citations)
+                noteContext: Self.formatContext(citations),
+                pinnedContext: pinnedContext
             )
         )
         let history = turns

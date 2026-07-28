@@ -17,10 +17,21 @@
 //  personalize answers about the user's specific courses/notes/deadlines, not gate
 //  whether it's allowed to answer at all.
 //
-//  READ-ONLY GUARDRAIL STAYS NON-OPTIONAL: Tier 2 has no tool-calling loop and no write
-//  path, so the model must never claim to have taken an action. Once Tier 3 adds a real
-//  Tools section, real actions DO exist and this section's wording needs revisiting
-//  (not deleting) to describe what it now CAN do via `propose_*` calls.
+//  TWO SECTION SETS, PICKED BY WHETHER TOOLS ARE ACTUALLY OFFERED. This file used to
+//  hardcode a read-only guardrail — "you cannot create, edit, delete or schedule
+//  anything" — into the DEFAULT set, and its own header flagged that the wording would
+//  need revisiting once the Coach tool loop existed. It didn't get revisited: the loop
+//  shipped with 12 `propose_*` write tools while the system prompt was still telling the
+//  model it couldn't take actions. A model told it cannot act, then handed tools for
+//  acting, reasonably believes the prompt over the tool menu and declines the request.
+//
+//  So the guardrail is now chosen, not fixed. `readOnlySections` keeps the original
+//  wording for the genuinely tool-less path (an empty registry, e.g. a provider without
+//  tool-calling support). `coachSections` replaces it with `writeGate`, which describes
+//  what is actually true: writes are DRAFTED and stop for the user's approval. That
+//  distinction is the one the model most needs — the failure mode it protects against is
+//  announcing "I've added that deadline" when all that happened was a card appearing on
+//  screen awaiting a click.
 //
 
 import Foundation
@@ -65,19 +76,66 @@ nonisolated enum ChatSystemPromptBuilder {
         """
     )
 
-    /// The default section set for Tier 2. Composes with the two pieces of live
-    /// context (vault snapshot + retrieved notes) into one system message.
-    /// Additional sections — a future Tier 3 "Available tools" block, for instance —
-    /// slot in by passing a longer `sections` array; the assembly logic below never
-    /// needs to change to accommodate them.
+    /// Replaces `readOnlyGuardrail` whenever the Coach's tools are actually on offer.
+    ///
+    /// The emphasis is deliberate. The dangerous failure is not the model refusing to act
+    /// — it's the model *narrating* an action as complete when a `propose_*` call has only
+    /// produced a draft awaiting a click. The user would then believe a deadline exists
+    /// that does not.
+    static let writeGate = Section(
+        title: "Taking action",
+        body: """
+        You have tools. Read tools (searching notes, listing deadlines, reading the \
+        schedule) run immediately and their results come back to you. Write tools — every \
+        `propose_*` call — do NOT take effect: they draft the change and stop, and the \
+        user sees a review card they must approve before anything touches their vault, \
+        calendar, or git repo.
+
+        So never say you HAVE added, changed, saved, deleted, or scheduled something at \
+        the moment you propose it. Say what you're proposing and that it's waiting for \
+        their approval. You'll be told explicitly, in a later message, whether each \
+        proposal was applied, declined, or failed — only then do you know the outcome, \
+        and only then should you describe it as done. If a proposal was declined, don't \
+        propose it again unless the user asks.
+        """
+    )
+
+    /// The section set for the genuinely tool-less path.
+    static let readOnlySections: [Section] = [identity, groundingPolicy, readOnlyGuardrail]
+
+    /// The section set for the Cadence Coach — same identity and grounding, but the
+    /// truthful description of what it can do.
+    static let coachSections: [Section] = [identity, groundingPolicy, writeGate]
+
+    /// Composes the fixed sections with the two pieces of live context into one system
+    /// message. Additional sections slot in by passing a longer `sections` array; the
+    /// assembly logic never needs to change to accommodate them.
+    ///
+    /// - Parameter pinnedContext: material the user attached explicitly with a `/`
+    ///   directive (see `ChatSlashCommand`). Omitted from the prompt entirely when empty,
+    ///   rather than rendered as an empty heading — and placed AFTER the retrieved notes
+    ///   so that when the two disagree, the thing the user deliberately pointed at is the
+    ///   last thing read.
     static func build(
-        sections: [Section] = [identity, groundingPolicy, readOnlyGuardrail],
+        sections: [Section] = readOnlySections,
         vaultContext: String,
-        noteContext: String
+        noteContext: String,
+        pinnedContext: String = ""
     ) -> String {
         var parts = sections.map { "## \($0.title)\n\($0.body)" }
         parts.append("## The user's courses, deadlines, and review queue\n\(vaultContext)")
         parts.append("## Notes relevant to this question\n\(noteContext)")
+        if !pinnedContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append(
+                """
+                ## Material the user attached to this message
+                The user explicitly pointed at the following. Treat it as the primary \
+                subject of their question, ahead of anything retrieved above.
+
+                \(pinnedContext)
+                """
+            )
+        }
         return parts.joined(separator: "\n\n")
     }
 }
