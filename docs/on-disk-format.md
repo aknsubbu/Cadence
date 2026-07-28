@@ -1,29 +1,50 @@
 # Cadence — On-Disk File Formats
 
-Status: **schema defined (Sprint 0); writer implemented (Sprint 5); reader/import
-still deferred.** `Course` → `course.yaml` and `Deadline` → `deadlines.json` are now
-written on every debounced commit pass (see `Cadence/Services/VaultExporter.swift`).
-`Topic` → `topics.json` joins them in Sprint 6 (per-course sidecar, same commit pass).
-The reverse direction — importing/reconciling these files back into the SwiftData
-store, including the on-read `courseCode`-matches-folder validation described below —
-is still future work for all three.
+Status: **schema defined (Sprint 0); writer implemented (Sprint 5); reader implemented
+(see `Cadence/Services/VaultImporter.swift`).** `Course` → `course.yaml`,
+`Deadline` → `deadlines.json` and `Topic` → `topics.json` are written on every
+debounced commit pass (`Cadence/Services/VaultExporter.swift`) and read back by
+`VaultImporter` — automatically when the store is empty at launch (the fresh-clone
+case), and on demand via Settings → General → "Rebuild From Vault".
 
 This document defines how Cadence's *user-authored* models serialize to plain files
 in the vault, so that "plain files are the source of truth" (CLAUDE.md) holds. The
-formats are fixed; the writer honors them exactly, and the reader will too.
+formats are fixed; the writer and reader both honor them exactly.
 
-## Why this exists / the deferred gap
+## Why this exists
 
-In Sprint 0 the three user-authored models — `Course`, `Deadline`, `Topic` — live
-**only** in the SwiftData store. That is a temporary, tracked violation of the
-"files are the source of truth" philosophy. Defining the formats now (and freezing
-the field names/types) lets a later sprint add export-on-write without a redesign.
+In Sprint 0 the three user-authored models — `Course`, `Deadline`, `Topic` — lived
+**only** in the SwiftData store, a tracked violation of the "files are the source of
+truth" philosophy. Freezing the formats early let export-on-write, and later
+import-on-read, land without a redesign.
 
-**The writer landed in Sprint 5 (Version Control Layer)**, as targeted — the app
-materializes user-authored state to disk in the same debounced pass that commits it
-(`Cadence/Services/VaultExporter.swift`). The **reader/import** direction (loading
-these files back into the store, with the folder-match validation below) is still
-future work and can land whenever re-import/rebuild is needed.
+**The writer landed in Sprint 5** (Version Control Layer): the app materializes
+user-authored state to disk in the same debounced pass that commits it. **The reader
+followed** (`VaultImporter`), which is what actually makes the philosophy true — until
+it existed, cloning the vault onto a second Mac opened an empty app despite every
+record sitting on disk.
+
+### Reader semantics
+
+- **Disk wins.** Where a file and the store disagree about the same record, the file
+  overwrites the store. The cost is that an in-app edit made while a stale file sits on
+  disk is reverted, which is why import runs at well-defined moments — empty store at
+  launch, or an explicit rebuild — and never continuously.
+- **Records are matched by `id`,** falling back to `code` for a `Course` whose store row
+  predates the file (e.g. one created in-app before the first export).
+- **Deletion is asymmetric.** Within a course folder that *has* a
+  `deadlines.json`/`topics.json`, that file is the complete list for that course, so a
+  record it omits is deleted. But a `Course` whose folder is **absent** is never deleted:
+  a missing folder is far more often a half-finished clone or an unmounted drive than an
+  intentional delete, and the blast radius is every record that course owns.
+- **Machine-local fields survive.** `Deadline.eventIdentifier` is deliberately absent
+  from `deadlines.json`, so the reader assigns only the fields the format carries. A
+  wholesale replace would silently unlink every deadline from its calendar event.
+- **`SessionBlock.id` is not carried** in `course.yaml` (it is a SwiftUI list-identity
+  detail, not user data), so meetings are compared by content on import. Comparing them
+  by value would mark every course dirty on every pass and commit an untouched vault.
+- **A malformed file is skipped and reported,** never swallowed and never fatal to the
+  rest of the import — the user edited it by hand and needs to know it did not take.
 
 The file-derived models (`NoteIndex`, `ResourceItem`) are **not** covered here —
 they are caches rebuilt *from* files, never serialized *to* their own files.
@@ -258,8 +279,11 @@ deliberate.
 removes its `Topic` rows from the store but never deletes the folder, so that course's
 `topics.json` is left stale until a future re-index. Accepted.
 
-**Reader still deferred.** As with `course.yaml`/`deadlines.json`, only the *writer*
-lands here. Loading `topics.json` back into the store — folder-match validation and, in
-particular, re-linking a topic to a renamed/moved note (a rename has no on-disk
-identity) — is future work. A minimal `decodeTopics(fromJSON:)` exists in
-`VaultExporter` for round-trip testing and to seed that future reader.
+**Reader implemented.** `VaultImporter` loads `topics.json` back into the store using
+`decodeTopics(fromJSON:)`, under the semantics described at the top of this document.
+
+One gap remains, and it is a genuine limitation rather than an oversight: **a topic is
+not re-linked when its note is renamed or moved.** `notePath` is the only link, and a
+rename has no on-disk identity to follow, so the topic keeps pointing at a path that no
+longer exists. Fixing it needs a stable note identity (a frontmatter id, or content
+hashing), which is a larger change to the note format than this reader.

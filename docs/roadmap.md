@@ -13,7 +13,7 @@ scope judgement — the user wants the agentic/chat foundation solid first.
 
 ## Phase 1 — Make the agentic layer actually work
 
-### G1. Tool-loop resume seam + visible tool activity — `TODO`
+### G1. Tool-loop resume seam + visible tool activity — `DONE`
 
 **Today.** `CoachToolRegistry.buildDefault()` (22 tools) *is* wired into
 `SidebarChatView` and `CoachToolContext.live` supplies real dependencies, so the claim in
@@ -59,7 +59,7 @@ wrong write. `discardPendingWrites()` makes the discard explicit rather than inc
 
 ## Phase 2 — Chat as a real workspace
 
-### G3. Persisted chat sessions — `TODO`
+### G3. Persisted chat sessions — `DONE`
 
 **Today.** `ChatSessionModel` is explicitly session-only: "no persistence … there is no
 save path here at all". History dies on relaunch, and the panel holds exactly one
@@ -88,7 +88,7 @@ what is implemented — so transcripts are committed and, if a remote is configu
 If the intent was to keep chats out of git history instead, that is one line in the
 vault's `.gitignore`; say the word.
 
-### G4. `/` commands for explicit context — `TODO`
+### G4. `/` commands for explicit context — `DONE`
 
 **Today.** Context is implicit only: every turn runs one hybrid search over the raw user
 text plus a whole-vault summary from `VaultContextBuilder`. There is no way to say "answer
@@ -111,7 +111,7 @@ goals.
 
 ## Phase 3 — Gaps the specs don't know about
 
-### G5. The vault cannot rebuild the app — `TODO`
+### G5. The vault cannot rebuild the app — `DONE`
 
 **The invariant is currently false.** `CLAUDE.md` calls "always rebuildable from the files
 on disk" non-negotiable. Clone the vault on a second Mac, open Cadence: empty app.

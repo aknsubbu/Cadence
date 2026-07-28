@@ -107,16 +107,62 @@ struct SettingsView: View {
 /// shape and can be placed in whichever tab it belongs to.
 struct VaultSettingsSection: View {
     @Environment(VaultManager.self) private var vaultManager
+    @Environment(\.modelContext) private var modelContext
+
+    /// Result of the last manual import, shown inline. `nil` before one has run.
+    @State private var importSummary: String?
+    @State private var isImporting = false
 
     var body: some View {
         Section {
             vaultRow
+            rebuildRow
         } header: {
             Text("Vault")
         } footer: {
             Text("Cadence treats this folder as the source of truth. Your courses, notes, and resources live here as plain files you can open, edit, and version-control outside the app.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    /// Reads `course.yaml` / `deadlines.json` / `topics.json` back into the app — the other
+    /// half of the export that runs on every commit. This is what makes a fresh clone of
+    /// the vault usable, and what picks up an edit made to those files by hand.
+    ///
+    /// Manual rather than automatic-on-change: the import is disk-wins, so running it while
+    /// the user is editing in-app would revert their work. A button makes the moment
+    /// explicit.
+    @ViewBuilder
+    private var rebuildRow: some View {
+        LabeledContent("Rebuild From Vault") {
+            HStack(spacing: CadenceSpacing.sm) {
+                if let importSummary {
+                    Text(importSummary)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                if isImporting {
+                    ProgressView().controlSize(.small)
+                }
+                Button("Import Now") { runImport() }
+                    .disabled(vaultManager.currentVaultURL == nil || isImporting)
+            }
+        }
+
+        Text("Reads courses, deadlines, and review topics back out of the vault's files. Where a file and the app disagree, the file wins — so import when you've edited those files directly or restored the vault on another Mac, not while you're mid-edit in the app.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+    }
+
+    private func runImport() {
+        guard let vaultURL = vaultManager.currentVaultURL else { return }
+        isImporting = true
+        defer { isImporting = false }
+        do {
+            importSummary = try VaultImporter.importAll(vaultURL: vaultURL, modelContext: modelContext).summary
+        } catch {
+            importSummary = "Import failed: \(error.localizedDescription)"
         }
     }
 

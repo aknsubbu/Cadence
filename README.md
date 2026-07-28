@@ -11,7 +11,7 @@ Built with SwiftUI + SwiftData, targeting macOS 14+.
 Concretely:
 
 - **Notes are edited in [Obsidian](https://obsidian.md), not in Cadence.** The app never builds its own markdown editor — it indexes your vault and deep-links back into Obsidian via `obsidian://` URIs.
-- **User-authored state round-trips to disk.** Courses, deadlines, and review topics are written to `course.yaml` / `deadlines.json` / `topics.json` inside each course folder on every commit pass — not just kept in the database. See [`docs/on-disk-format.md`](docs/on-disk-format.md) for the exact formats.
+- **User-authored state round-trips to disk — both directions.** Courses, deadlines, and review topics are written to `course.yaml` / `deadlines.json` / `topics.json` inside each course folder on every commit pass, and read back by `VaultImporter`: automatically when the store is empty at launch, and on demand from Settings. Clone the vault onto another Mac and the app rebuilds itself from the files. Where a file and the app disagree, the file wins. See [`docs/on-disk-format.md`](docs/on-disk-format.md).
 - **File-derived data is a disposable cache.** `NoteIndex` and `ResourceItem` (SwiftData) and the FTS5/vector index (GRDB/SQLite) are never a system of record — they're rebuilt from the vault at will and are deliberately excluded from CloudKit sync.
 - **Version history is free.** The vault is a git repo; every meaningful change is auto-committed locally, with optional periodic or manual push to a remote. No force-push, ever, anywhere.
 
@@ -131,7 +131,7 @@ Not covered by unit tests (by design, not oversight): the SwiftData model defini
 ## Known gaps
 
 - **CloudKit sync isn't enabled.** The model layer is split for it (see "Sync" above) but `PersistenceController` never sets `cloudKitDatabase`, and there's no iCloud entitlement in the project — this is the one piece of spec §3.11/§8 Sprint 8 that's modeled but not switched on.
-- **Import-back of exported files isn't built yet.** `course.yaml`, `deadlines.json`, and `topics.json` are written on every commit, but reading them back into SwiftData (e.g. to rebuild the store from a fresh clone of the vault) is still future work — see the "Reader still deferred" notes in `docs/on-disk-format.md`.
+- **A topic isn't re-linked when its note is renamed.** `Topic.notePath` is the only link and a rename has no on-disk identity to follow, so the topic keeps pointing at the old path. Needs a stable note identity to fix properly.
 - **Some AI features are still unbuilt:** deadline extraction from syllabi, note→topic suggestions, and backlink-aware review questions (AI spec §3.3, §3.4, §3.7).
 - **No periodic `.ics` re-sync, no CLI companion, no command palette** — all Tier 2/3 items in the main spec, not yet built.
 - **No concept of an academic term.** Sessions are weekday + time with no date range, so a finished course keeps meeting forever and notifications fire through holidays.

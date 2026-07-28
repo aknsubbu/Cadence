@@ -109,6 +109,13 @@ struct CadenceApp: App {
                 .environment(notesIndex)
                 .environment(notificationManager)
                 .environment(aiAvailability)
+                // Populate an empty store from the vault's own files before anything
+                // else runs. This is the fresh-clone case: without it, cloning the vault
+                // onto a second Mac opens an empty app despite every course, deadline and
+                // topic sitting right there on disk. Deliberately only when the store is
+                // empty — a full disk-wins import on every launch would revert whatever
+                // was edited in-app since the last export pass.
+                .task { importVaultIfStoreIsEmpty() }
                 .task { versionControl.activate() }
                 .task { notesIndex.activate() }
                 .task { await notificationManager.activate() }
@@ -148,6 +155,15 @@ struct CadenceApp: App {
         }
         .menuBarExtraStyle(.window)
         .modelContainer(modelContainer)
+    }
+
+    /// Best-effort: a vault that isn't configured yet, or files that can't be parsed, must
+    /// not stop the app from opening. The user can always run the import explicitly from
+    /// Settings, where failures are actually reportable.
+    @MainActor
+    private func importVaultIfStoreIsEmpty() {
+        guard let vaultURL = vaultManager.currentVaultURL else { return }
+        try? VaultImporter.importIfStoreIsEmpty(vaultURL: vaultURL, modelContext: modelContainer.mainContext)
     }
 }
 
