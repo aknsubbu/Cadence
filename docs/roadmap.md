@@ -70,8 +70,8 @@ starting a second thread.
 relaunch, each with its own transcript. Rename and delete.
 
 **Decided — storage.** Markdown files in the vault, in their own `Cadence/Chats/`
-subdirectory so transcripts sit apart from course notes rather than mixed among them, and
-tracked by the vault's git repo like any other vault content.
+subdirectory so transcripts sit apart from course notes rather than mixed among them.
+(They were initially git-tracked; see the revision below.)
 
 **Decided — no SwiftData model.** The directory *is* the list. Reading it on demand means
 there is no index to invalidate and no second copy to drift, which is the same reason the
