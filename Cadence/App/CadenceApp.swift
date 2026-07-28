@@ -117,8 +117,14 @@ struct CadenceApp: App {
                 // topic sitting right there on disk. Deliberately only when the store is
                 // empty — a full disk-wins import on every launch would revert whatever
                 // was edited in-app since the last export pass.
-                .task { importVaultIfStoreIsEmpty() }
-                .task { academicCalendar.reload(vaultURL: vaultManager.currentVaultURL) }
+                .task(id: vaultManager.currentVaultURL) { importVaultIfStoreIsEmpty() }
+                // Keyed to the vault URL, not fired once: the folder can be chosen or
+                // changed at any time from Settings. A launch-only reload would serve the
+                // previous vault's no-class days until relaunch — and, on the fresh-clone
+                // path, would have run against no vault at all and never read the file.
+                .task(id: vaultManager.currentVaultURL) {
+                    academicCalendar.reload(vaultURL: vaultManager.currentVaultURL)
+                }
                 .task { versionControl.activate() }
                 .task { notesIndex.activate() }
                 .task { await notificationManager.activate() }

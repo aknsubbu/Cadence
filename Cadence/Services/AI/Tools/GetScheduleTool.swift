@@ -37,7 +37,16 @@ nonisolated struct GetScheduleTool: CoachTool {
 
         var lines: [String] = []
         let now = Date.now
-        if let outcome = NextClassCalculator.nextClass(among: sessions, now: now) {
+        // Read straight from the vault rather than through the environment-injected store:
+        // a tool runs off a CoachToolContext, not a view hierarchy. Without this the Coach
+        // would honour term bounds (they ride on the session) but not no-class days, and
+        // would confidently announce a lecture on a public holiday.
+        let academicCalendar = AcademicCalendar.load(vaultURL: context.vaultManager?.currentVaultURL)
+        if let outcome = NextClassCalculator.nextClass(
+            among: sessions,
+            now: now,
+            academicCalendar: academicCalendar
+        ) {
             let countdown = NextClassCalculator.formatCountdown(seconds: outcome.secondsRemaining)
             switch outcome.kind {
             case .inProgress:
