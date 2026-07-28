@@ -70,6 +70,7 @@ struct SettingsView: View {
         case .general:
             Form {
                 VaultSettingsSection()
+                AcademicCalendarSettingsSection()
                 ObsidianSettingsSection()
             }
             .formStyle(.grouped)
@@ -227,6 +228,7 @@ private struct SettingsPreview: View {
             SettingsView()
                 .environment(vault)
                 .environment(CalendarSyncManager())
+                .environment(AcademicCalendarStore())
                 .environment(publisher)
                 .environment(versionControl)
                 .environment(notificationManager)
