@@ -15,8 +15,10 @@
 //  the batch is decided, RESUMES the model so it learns the outcome. Without that resume
 //  the conversation dead-ended at the review card.
 //
-//  STILL SESSION-ONLY: turns live in memory and are discarded on relaunch. There is no
-//  save path here yet (see docs/roadmap.md G3).
+//  PERSISTENCE (docs/roadmap.md G3): a session has a stable `conversationID` and a
+//  `title`, and `snapshot()`/`load(_:)` convert to and from the markdown-file form in
+//  `ChatArchive`. This type still performs NO file I/O itself — the view drives saving —
+//  so every path here stays unit-testable without a vault on disk.
 //
 //  RETRIEVAL AS AN INJECTED CLOSURE, NOT A CONCRETE `NotesIndexModel`: `NotesIndexModel`
 //  is a `@MainActor` app-level singleton that owns a live FSEvents watcher and a GRDB
@@ -89,6 +91,14 @@ final class ChatSessionModel {
     private(set) var turns: [ChatTurn] = []
     private(set) var isResponding = false
 
+    /// Stable identity for the conversation this session represents, matching the `id` in
+    /// its markdown file's frontmatter.
+    private(set) var conversationID = UUID()
+    /// Display name. Derived from the first user message rather than prompted for — the
+    /// user came to ask a question, not to file it — but renameable afterwards.
+    private(set) var title = ""
+    private(set) var createdAt = Date.now
+
     /// Drafts awaiting the propose → review → commit gate (spec §5).
     ///
     /// OWNED HERE, NOT BY THE VIEW. Resuming the paused turn needs the loop's working
@@ -117,10 +127,55 @@ final class ChatSessionModel {
     /// Refuses while a response is in flight: the running `send` appends to `turns`
     /// when it completes, so clearing underneath it would leave a stray reply with
     /// no question attached.
+    /// Abandons the current transcript and starts a fresh conversation with a NEW identity.
+    ///
+    /// The new id matters: without it the next save would overwrite the file of the
+    /// conversation just left behind, so "new conversation" would silently destroy the old
+    /// one instead of starting alongside it.
     func reset() {
         guard !isResponding else { return }
         turns.removeAll()
         discardPendingWrites()
+        conversationID = UUID()
+        title = ""
+        createdAt = .now
+    }
+
+    /// Replaces this session's contents with a conversation loaded from the vault.
+    /// Refuses mid-response for the same reason `reset` does — a running `send` appends
+    /// when it completes and would graft its reply onto the wrong conversation.
+    func load(_ conversation: ChatArchive.Conversation) {
+        guard !isResponding else { return }
+        discardPendingWrites()
+        conversationID = conversation.id
+        title = conversation.title
+        createdAt = conversation.created
+        turns = conversation.turns.map {
+            ChatTurn(role: $0.role, content: $0.content, isSynthetic: $0.isSynthetic)
+        }
+    }
+
+    /// This session as the persistable form. `nil` when there is nothing worth saving, so
+    /// an opened-and-abandoned panel doesn't litter the vault with empty files.
+    func snapshot() -> ChatArchive.Conversation? {
+        guard !turns.isEmpty else { return nil }
+        return ChatArchive.Conversation(
+            id: conversationID,
+            title: title.isEmpty ? ChatArchive.derivedTitle(fromFirstMessage: firstUserMessage) : title,
+            created: createdAt,
+            updated: .now,
+            turns: turns.map { ChatArchive.Turn(role: $0.role, content: $0.content, isSynthetic: $0.isSynthetic) }
+        )
+    }
+
+    func rename(to newTitle: String) {
+        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        title = trimmed
+    }
+
+    private var firstUserMessage: String {
+        turns.first { $0.role == .user }?.content ?? ""
     }
 
     /// Drops any un-reviewed drafts and the paused-turn state behind them. Nothing was
@@ -166,6 +221,11 @@ final class ChatSessionModel {
         guard !trimmed.isEmpty else { return }
 
         turns.append(ChatTurn(role: .user, content: trimmed))
+        // Name the conversation from its opening question, so the history list is
+        // navigable before the user has thought about naming anything.
+        if title.isEmpty {
+            title = ChatArchive.derivedTitle(fromFirstMessage: trimmed)
+        }
 
         isResponding = true
         defer { isResponding = false }

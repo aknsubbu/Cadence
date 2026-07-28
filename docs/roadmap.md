@@ -42,14 +42,18 @@ message array). `send` appends a real assistant turn when writes are proposed, p
 affordance. Leaning automatic-on-approve of the last outstanding draft, since the
 alternative makes multi-step tasks require a click per step.
 
-### G2. Drafts don't survive the panel — `TODO`
+### G2. Drafts don't survive the panel — `DEFERRED, deliberately`
 
 `PendingWrite` is a `@Model` in the local-only store group, but no code path ever inserts
-one: `SidebarChatView` holds them in `@State`, and `PendingWriteExecutor`'s header states
-the executor deliberately does not own that lifecycle ("B2's confirm-card UI owns it").
-B2's UI didn't take it either. Closing the panel silently discards an unreviewed proposal.
+one: drafts live in memory (now on `ChatSessionModel` after G1) and are discarded when the
+conversation is reset.
 
-Small, and independent of G1 — but the same review-gate surface, so worth landing together.
+**Decided: leave it that way.** A draft is a proposal computed against a specific vault
+state — a specific course list, a specific note's contents, a specific git status.
+Reviving one after a relaunch and applying it blind would apply yesterday's reasoning to
+today's vault, which is exactly the class of silent damage the review gate exists to
+prevent. Losing an un-reviewed proposal costs one re-ask; applying a stale one costs a
+wrong write. `discardPendingWrites()` makes the discard explicit rather than incidental.
 
 ---
 
@@ -65,14 +69,24 @@ starting a second thread.
 **Done means.** Claude-style: a list of named conversations, switchable, persisted across
 relaunch, each with its own transcript. Rename and delete.
 
-**Open questions.**
-- **Where do they live?** The project's non-negotiable is that important data is readable
-  outside the app. A chat transcript is arguably app scratch rather than vault content —
-  but if it is worth keeping across relaunch, the philosophy points at markdown in the
-  vault. Needs a deliberate call, not a default. *Leaning: markdown files under a
-  vault-level folder, with SwiftData as the index — consistent with how notes already
-  work.*
-- **Does it sync?** If SwiftData-backed, CloudKit-eligible group or local-only?
+**Decided — storage.** Markdown files in the vault, in their own `Cadence/Chats/`
+subdirectory so transcripts sit apart from course notes rather than mixed among them, and
+tracked by the vault's git repo like any other vault content.
+
+**Decided — no SwiftData model.** The directory *is* the list. Reading it on demand means
+there is no index to invalidate and no second copy to drift, which is the same reason the
+philosophy prefers files in the first place. It also sidesteps the CloudKit question
+entirely.
+
+**Scope line — what is persisted.** Role, content, synthetic flag, timestamps. Activity
+chips and citation chips are NOT persisted: they adorn a live turn, and reconstructing
+them would mean either a lossy re-render or an unreadable encoded blob in a file whose
+whole point is being readable. A reopened conversation shows the words.
+
+**Note for the user.** "Tracked by git" is the plain reading of the instruction and is
+what is implemented — so transcripts are committed and, if a remote is configured, pushed.
+If the intent was to keep chats out of git history instead, that is one line in the
+vault's `.gitignore`; say the word.
 
 ### G4. `/` commands for explicit context — `TODO`
 
@@ -109,9 +123,12 @@ half is done; the orchestration is missing — walk the vault's course folders, 
 against SwiftData by the `id: UUID` every model already carries and documents as "for
 export and re-import matching", upsert.
 
-**Open question — the actual design decision.** Conflict policy when disk and store
-disagree: last-write-wins by file mtime, newest-record-wins, or a review UI. Worth
-deciding deliberately.
+**Decided — conflict policy: disk wins.** On any disagreement the file overwrites the
+store. It is literally what the stated philosophy says, and it needs no new schema field
+and no clock comparison across machines. The accepted cost: an in-app edit made while a
+stale file sits on disk is reverted on the next import, so import must run at
+well-defined moments (launch, explicit "rebuild from vault") rather than continuously
+racing the user's own edits.
 
 **Sequencing.** This must land *before* CloudKit. Enable `cloudKitDatabase` first and a
 second Mac has three writers — local app, vault files, cloud — with no reconciliation
@@ -130,8 +147,11 @@ anywhere, and `Course` has no start/end date either. So:
   change, or a cancelled lecture.
 - `ClassNotificationPlanner` will fire notifications straight through winter break.
 
-**Minimum.** `Course.termStart` / `termEnd` plus a vault-level excluded-dates list.
-**Fuller.** Per-session date overrides.
+**Decided — scope: `Course.termStart` / `termEnd` plus a vault-level excluded-dates list.**
+Per-session date overrides (alternate-week labs, one-off room changes, cancelled lectures)
+are explicitly out of this pass: they would reach into `SessionBlock`, the schedule grid,
+notifications and the on-disk format all at once, and the term bounds alone already fix
+the eternal-course, holiday-notification and mixed-term-analytics problems.
 
 Also unblocks the Tier 2 "periodic `.ics` re-sync" item, which needs a date model to
 reconcile against.

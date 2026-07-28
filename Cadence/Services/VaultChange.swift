@@ -29,6 +29,11 @@ nonisolated enum VaultChangeKind: Sendable, Equatable {
     case topicChanged(courseCode: String)
     case settingsChanged
     case fileDropped(courseCode: String?)
+    /// A chat conversation was saved or deleted under `<vault>/Cadence/Chats/`
+    /// (docs/roadmap.md G3). Its own case rather than folding into `.externalEdit` so the
+    /// commit subject says what actually changed — chat traffic and note edits land in the
+    /// same debounce window often enough that "Update notes" would be misleading.
+    case conversationChanged
     /// An edit detected on disk (e.g. an Obsidian note save) rather than in-app.
     case externalEdit
 }
@@ -104,6 +109,7 @@ nonisolated enum CommitMessageBuilder {
         case let .topicChanged(code): "Update review topics: \(code)"
         case .settingsChanged: "Update settings"
         case let .fileDropped(code): code.map { "Add files: \($0)" } ?? "Add files"
+        case .conversationChanged: "Update conversations"
         case .externalEdit: "Update notes"
         }
     }

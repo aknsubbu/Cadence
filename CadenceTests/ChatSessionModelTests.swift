@@ -383,6 +383,83 @@ struct ChatSessionModelTests {
         #expect(session.pendingWrites.isEmpty)
     }
 
+    // MARK: - Conversation identity and persistence
+
+    @Test func theConversationIsNamedFromItsOpeningQuestion() async {
+        let session = ChatSessionModel()
+        #expect(session.title.isEmpty)
+
+        await session.send("what is backprop?", chatClient: FakeChatCompletionClient(responses: ["..."])) { _ in [] }
+
+        #expect(session.title == "what is backprop?")
+    }
+
+    @Test func startingANewConversationTakesANewIdentity() async {
+        let session = ChatSessionModel()
+        await session.send("first", chatClient: FakeChatCompletionClient(responses: ["a"])) { _ in [] }
+        let firstID = session.conversationID
+
+        session.reset()
+
+        // A new id, not a reused one — otherwise the next save would overwrite the file of
+        // the conversation just left behind.
+        #expect(session.conversationID != firstID)
+        #expect(session.title.isEmpty)
+        #expect(session.turns.isEmpty)
+    }
+
+    @Test func snapshotIsNilWhenThereIsNothingWorthSaving() {
+        #expect(ChatSessionModel().snapshot() == nil)
+    }
+
+    @Test func snapshotRoundTripsThroughLoad() async throws {
+        let session = ChatSessionModel()
+        await session.send("what is backprop?", chatClient: FakeChatCompletionClient(responses: ["It's the chain rule."])) { _ in [] }
+
+        let snapshot = try #require(session.snapshot())
+        let reopened = ChatSessionModel()
+        reopened.load(snapshot)
+
+        #expect(reopened.conversationID == session.conversationID)
+        #expect(reopened.title == session.title)
+        #expect(reopened.turns.map(\.content) == session.turns.map(\.content))
+        #expect(reopened.turns.map(\.role) == session.turns.map(\.role))
+    }
+
+    @Test func loadingAConversationClearsAnyDraftsFromTheOldOne() async throws {
+        let session = ChatSessionModel()
+        let client = FakeChatCompletionClient(outcomes: [
+            .toolCalls([ToolCall(id: "c1", name: "propose_add_deadline", argumentsJSON: "{}")]),
+        ])
+        let container = try PersistenceController.makeContainer(inMemory: true, storeNamePrefix: "SessionLoad-\(UUID().uuidString)")
+        await session.send(
+            "add a deadline",
+            chatClient: client,
+            tools: [StubWriteTool()],
+            toolContext: CoachToolContext(modelContext: container.mainContext)
+        ) { _ in [] }
+        #expect(session.pendingWrites.count == 1)
+
+        session.load(ChatArchive.Conversation(title: "Other", turns: [.init(role: .user, content: "hi")]))
+
+        // A draft belongs to the conversation that produced it; carrying it across would
+        // let it be approved against a transcript it was never proposed in.
+        #expect(session.pendingWrites.isEmpty)
+        #expect(session.turns.count == 1)
+    }
+
+    @Test func renameOverridesTheDerivedTitleButIgnoresBlanks() async {
+        let session = ChatSessionModel()
+        await session.send("what is backprop?", chatClient: FakeChatCompletionClient(responses: ["..."])) { _ in [] }
+
+        session.rename(to: "   ")
+        #expect(session.title == "what is backprop?")
+
+        session.rename(to: "  Backprop notes  ")
+        #expect(session.title == "Backprop notes")
+        #expect(session.snapshot()?.title == "Backprop notes")
+    }
+
     @Test func syntheticNarrationIsNotResentToTheModelAsSomethingItSaid() async throws {
         let session = ChatSessionModel()
         let client = FakeChatCompletionClient(outcomes: [

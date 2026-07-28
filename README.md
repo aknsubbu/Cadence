@@ -26,7 +26,7 @@ Concretely:
 | **Library** | One browse-and-search surface over your vault: a note list grouped by course, a search field with a Keyword (FTS5) / Meaning (hybrid keyword + vector) toggle, and course/tag/kind/date filters in semantic mode. The detail pane renders the note itself — read-only — alongside its outline, backlinks, and metadata, with "Open in Obsidian" deep links for editing. |
 | **Review** | Spaced-repetition queue (SM-2) over `Topic`s that point at (never duplicate) a note; Again/Hard/Good/Easy grading; deep-links into the source note. |
 | **Analytics** | Per-course breakdown — topics logged, reviews completed, deadlines hit/late/missed/pending. Plain counts, not gamified. |
-| **AI Chat** | A toggleable sidebar panel with its own header (provider status, new conversation, close), read-only Q&A grounded in your vault (RAG) plus your schedule/deadlines/review queue. |
+| **AI Chat** | A toggleable sidebar panel: Q&A grounded in your vault (RAG) plus your schedule/deadlines/review queue, backed by the Cadence Coach tool loop. Conversations are saved as markdown under `<vault>/Cadence/Chats/` — switch between them from the history button, rename by double-clicking the title, delete from the list. |
 | **Menu Bar** | `MenuBarExtra` glance: next class + due-today count, no need to open the app. |
 | **Notifications** | Local alert before each class; a daily digest of what's due. Off by default, no permission prompt until you opt in. |
 | **Version Control** | Debounced local auto-commit on every change; configurable periodic auto-push; manual "Push Now"; git-init offer; actionable error surfacing. Credentials are never touched by the app — it relies entirely on your existing git/SSH setup. |
@@ -132,7 +132,6 @@ Not covered by unit tests (by design, not oversight): the SwiftData model defini
 
 - **CloudKit sync isn't enabled.** The model layer is split for it (see "Sync" above) but `PersistenceController` never sets `cloudKitDatabase`, and there's no iCloud entitlement in the project — this is the one piece of spec §3.11/§8 Sprint 8 that's modeled but not switched on.
 - **Import-back of exported files isn't built yet.** `course.yaml`, `deadlines.json`, and `topics.json` are written on every commit, but reading them back into SwiftData (e.g. to rebuild the store from a fresh clone of the vault) is still future work — see the "Reader still deferred" notes in `docs/on-disk-format.md`.
-- **Chat is session-only.** Conversations are held in memory and discarded on relaunch; there is one thread at a time and no way to name, revisit, or persist it.
 - **Some AI features are still unbuilt:** deadline extraction from syllabi, note→topic suggestions, and backlink-aware review questions (AI spec §3.3, §3.4, §3.7).
 - **No periodic `.ics` re-sync, no CLI companion, no command palette** — all Tier 2/3 items in the main spec, not yet built.
 - **No concept of an academic term.** Sessions are weekday + time with no date range, so a finished course keeps meeting forever and notifications fire through holidays.
