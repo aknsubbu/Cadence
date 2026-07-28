@@ -249,6 +249,10 @@ nonisolated enum ChatArchive {
                 guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
                 return try? decode(text, fallbackTitle: url.deletingPathExtension().lastPathComponent)
             }
+            // A markdown file in this folder that isn't a conversation — something the user
+            // dropped in, or a half-written file — decodes to zero turns. Listing it would
+            // put a clickable empty row in the history popover named after the filename.
+            .filter { !$0.turns.isEmpty }
             .sorted { $0.updated > $1.updated }
     }
 

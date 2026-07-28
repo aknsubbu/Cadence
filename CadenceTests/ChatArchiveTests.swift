@@ -269,9 +269,18 @@ struct ChatArchiveTests {
             encoding: .utf8
         )
 
-        // The stray file decodes to a zero-turn conversation rather than being dropped,
-        // which is the intended degradation — the real one is still there either way.
+        // The stray decodes to zero turns and is left out of the list entirely — otherwise
+        // it shows up in the history popover as a clickable empty row named "stray".
         let titles = ChatArchive.list(vaultURL: vault).map(\.title)
-        #expect(titles.contains("What is backprop"))
+        #expect(titles == ["What is backprop"])
+    }
+
+    @Test func aConversationWithNoTurnsIsNeverListed() throws {
+        let vault = try makeVault()
+        defer { try? FileManager.default.removeItem(at: vault) }
+
+        try ChatArchive.save(ChatArchive.Conversation(title: "Empty", turns: []), vaultURL: vault)
+
+        #expect(ChatArchive.list(vaultURL: vault).isEmpty)
     }
 }

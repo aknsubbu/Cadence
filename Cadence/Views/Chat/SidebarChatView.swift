@@ -62,8 +62,9 @@ struct SidebarChatView: View {
     /// failure to the model instead, which can re-propose a corrected draft (see its doc).
     @State private var actionError: String?
     @State private var showingHistory = false
-    /// Non-nil while the inline rename field is open; holds the in-progress text.
-    @State private var renameText: String?
+    /// In-progress rename text, shown while `isRenaming`.
+    @State private var renameText = ""
+    @State private var isRenaming = false
 
     /// Drafts awaiting the review gate. Read from the session rather than mirrored into
     /// local state — the session needs them anyway to know when a batch is fully decided
@@ -132,18 +133,17 @@ struct SidebarChatView: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 0) {
-                    if let renameText {
+                    if isRenaming {
                         // Inline rather than a sheet: renaming is a one-field edit, and a
                         // modal over a side panel is heavier than the action deserves.
-                        TextField(
-                            "Conversation name",
-                            text: Binding(get: { renameText }, set: { self.renameText = $0 })
-                        )
-                        .textFieldStyle(.plain)
-                        .font(CadenceFont.cardTitle)
-                        .foregroundStyle(CadenceColor.textPrimary)
-                        .onSubmit(commitRename)
-                        .onExitCommand { self.renameText = nil }
+                        // Bound to a plain non-optional String — an `if let` over an
+                        // optional would shadow the state the binding needs to write back.
+                        TextField("Conversation name", text: $renameText)
+                            .textFieldStyle(.plain)
+                            .font(CadenceFont.cardTitle)
+                            .foregroundStyle(CadenceColor.textPrimary)
+                            .onSubmit(commitRename)
+                            .onExitCommand { isRenaming = false }
                     } else {
                         Text(session.title.isEmpty ? "Coach" : session.title)
                             .font(CadenceFont.cardTitle)
@@ -586,12 +586,12 @@ struct SidebarChatView: View {
     private func beginRename() {
         guard !session.turns.isEmpty else { return }
         renameText = session.title
+        isRenaming = true
     }
 
     private func commitRename() {
-        guard let renameText else { return }
+        isRenaming = false
         session.rename(to: renameText)
-        self.renameText = nil
         // Renaming changes the filename slug, so the save also removes the old file
         // (see ChatArchive.save).
         persist()
