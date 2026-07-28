@@ -83,10 +83,20 @@ chips and citation chips are NOT persisted: they adorn a live turn, and reconstr
 them would mean either a lossy re-render or an unreadable encoded blob in a file whose
 whole point is being readable. A reopened conversation shows the words.
 
-**Note for the user.** "Tracked by git" is the plain reading of the instruction and is
-what is implemented — so transcripts are committed and, if a remote is configured, pushed.
-If the intent was to keep chats out of git history instead, that is one line in the
-vault's `.gitignore`; say the word.
+**Revised — chats are NOT versioned.** A `.gitignore` is written into
+`Cadence/Chats/` on first save. Transcripts are working scratch rather than course
+material, and auto-push is wired up, so tracking them would send every conversation to a
+remote as a side effect of asking a question.
+
+It is a nested `.gitignore` inside the folder Cadence owns, not a line appended to the
+vault's root file: the root belongs to the user, and appending risks duplicating entries
+or reordering rules they wrote. Written if-absent only, so deleting it is a durable way to
+opt back in. `!.gitignore` keeps the ignore file itself tracked so the rule survives a
+clone.
+
+**Already-committed transcripts stay tracked.** `.gitignore` does not untrack existing
+files; that needs `git rm --cached -r Cadence/Chats` in the vault, which is the user's
+call, not something the app should do to their history.
 
 ### G4. `/` commands for explicit context — `DONE`
 
@@ -197,12 +207,21 @@ log — a time series sitting unused.
 
 ## Phase 4 — Surface & reach
 
-### G9. Command palette (⌘K) — `TODO`
+### G9. Command palette (⌘K) — `DONE`
 
-The app has five `keyboardShortcut` call sites total, four of them "Return = default
-button". For a dashboard built around fast glances, this is the highest ratio of daily
-friction removed to code written. Jump to course, add deadline, add topic, switch section,
-open settings.
+The app had five `keyboardShortcut` call sites total, four of them "Return = default
+button". ⌘K now opens a palette over the shell: every section, every course, toggle the
+chat panel, open settings.
+
+Matching is subsequence-based with an explainable four-tier rank (prefix → word initials →
+substring → scattered), ties broken on brevity, equal scores keeping declared order so the
+list doesn't reshuffle between keystrokes. All of it is pure and unit-tested; the view is
+render plus key handling.
+
+**Not done:** a course command lands on Schedule but doesn't select that course in the
+grid — `ScheduleView` would need to accept an incoming selection. Add-deadline and
+add-topic aren't commands yet either, since both editors are presented as sheets owned by
+their own sections rather than from the shell.
 
 ### G10. Backlink-aware review questions (AI spec §3.7) — `TODO`
 

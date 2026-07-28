@@ -283,4 +283,43 @@ struct ChatArchiveTests {
 
         #expect(ChatArchive.list(vaultURL: vault).isEmpty)
     }
+
+    // MARK: - Git ignore
+
+    @Test func savingWritesAGitignoreSoTranscriptsStayOutOfHistory() throws {
+        let vault = try makeVault()
+        defer { try? FileManager.default.removeItem(at: vault) }
+
+        try ChatArchive.save(conversation(), vaultURL: vault)
+
+        let url = ChatArchive.folderURL(vaultURL: vault).appendingPathComponent(".gitignore")
+        let contents = try String(contentsOf: url, encoding: .utf8)
+        #expect(contents.contains("*"))
+        // The ignore file itself stays tracked, or the rule wouldn't survive a clone.
+        #expect(contents.contains("!.gitignore"))
+    }
+
+    @Test func anEditedGitignoreIsNotOverwrittenOnTheNextSave() throws {
+        let vault = try makeVault()
+        defer { try? FileManager.default.removeItem(at: vault) }
+
+        try ChatArchive.save(conversation(), vaultURL: vault)
+        let url = ChatArchive.folderURL(vaultURL: vault).appendingPathComponent(".gitignore")
+        // The file invites the user to delete it if they DO want conversations versioned;
+        // rewriting it every save would silently undo that choice.
+        try "# user opted back in\n".write(to: url, atomically: true, encoding: .utf8)
+
+        try ChatArchive.save(conversation(title: "Second"), vaultURL: vault)
+
+        #expect(try String(contentsOf: url, encoding: .utf8) == "# user opted back in\n")
+    }
+
+    @Test func theGitignoreIsNotListedAsAConversation() throws {
+        let vault = try makeVault()
+        defer { try? FileManager.default.removeItem(at: vault) }
+
+        try ChatArchive.save(conversation(), vaultURL: vault)
+
+        #expect(ChatArchive.list(vaultURL: vault).count == 1)
+    }
 }

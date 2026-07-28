@@ -26,6 +26,7 @@
 //  a draggable divider; the window itself only changes size if the user resizes it.
 //
 
+import AppKit
 import SwiftData
 import SwiftUI
 
@@ -39,6 +40,7 @@ struct RootView: View {
     /// enum; `selection` below adapts it to the `AppSection?` the sidebar needs.
     @AppStorage("shell.lastSection") private var lastSectionRaw = AppSection.today.rawValue
     @State private var isChatVisible = false
+    @State private var isPaletteVisible = false
 
     private var selection: Binding<AppSection?> {
         Binding(
@@ -59,6 +61,9 @@ struct RootView: View {
 
     @Query(sort: \Deadline.dueDate) private var deadlines: [Deadline]
     @Query(sort: \Topic.nextReviewDate) private var topics: [Topic]
+    @Query(sort: \Course.code) private var courses: [Course]
+
+    @Environment(\.openSettings) private var openSettings
 
     /// Deadlines due today or already overdue — the same set Today's card shows.
     private var deadlineBadgeCount: Int {
@@ -117,6 +122,111 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: isChatVisible)
+        .overlay(alignment: .top) { paletteOverlay }
+        // A zero-size hidden button is the least invasive way to own ⌘K from inside the
+        // view hierarchy: a `Commands` scene modifier would need the shortcut plumbed
+        // through app-level state, and this shell is where the actions actually live.
+        .background {
+            Button("Open Command Palette") { isPaletteVisible = true }
+                .keyboardShortcut("k", modifiers: .command)
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
+    }
+
+    // MARK: - Command palette
+
+    @ViewBuilder
+    private var paletteOverlay: some View {
+        if isPaletteVisible {
+            ZStack(alignment: .top) {
+                // Click-off dismissal. Deliberately not a `.sheet`: a sheet on macOS
+                // animates the window and blocks the content behind it, which is heavier
+                // than a palette that should feel like it was never really there.
+                Color.black.opacity(0.25)
+                    .ignoresSafeArea()
+                    .onTapGesture { isPaletteVisible = false }
+
+                CommandPaletteView(
+                    commands: paletteCommands,
+                    onRun: run(_:),
+                    onDismiss: { isPaletteVisible = false }
+                )
+                .padding(.top, 90)
+            }
+            .transition(.opacity)
+        }
+    }
+
+    /// Everything the palette can do, in the order it lists them with an empty query —
+    /// so opening ⌘K and reading top to bottom is how the commands are discovered.
+    private var paletteCommands: [PaletteCommand] {
+        var commands = AppSection.allCases.map { section in
+            PaletteCommand(
+                id: "section.\(section.rawValue)",
+                title: section.title,
+                subtitle: "Go to \(section.title)",
+                systemImage: section.systemImage,
+                kind: .navigate,
+                keywords: ["go", "jump", "open", section.group.title]
+            )
+        }
+
+        commands += [
+            PaletteCommand(
+                id: "action.chat",
+                title: isChatVisible ? "Hide AI Chat" : "Show AI Chat",
+                subtitle: "Cadence Coach panel",
+                systemImage: "bubble.left.and.text.bubble.right",
+                kind: .action,
+                keywords: ["ai", "coach", "assistant", "toggle"]
+            ),
+            PaletteCommand(
+                id: "action.settings",
+                title: "Open Settings",
+                subtitle: "Vault, calendar, notifications, AI",
+                systemImage: "gearshape",
+                kind: .action,
+                keywords: ["preferences", "config"]
+            ),
+        ]
+
+        // Courses last: they're the long tail, and a student with eight courses shouldn't
+        // have to scroll past them to reach "Deadlines".
+        commands += courses.map { course in
+            PaletteCommand(
+                id: "course.\(course.code)",
+                title: course.code,
+                subtitle: course.name,
+                systemImage: "book",
+                kind: .course,
+                keywords: ["course", course.name]
+            )
+        }
+        return commands
+    }
+
+    private func run(_ command: PaletteCommand) {
+        isPaletteVisible = false
+
+        if let section = AppSection.allCases.first(where: { "section.\($0.rawValue)" == command.id }) {
+            selection.wrappedValue = section
+            return
+        }
+
+        switch command.id {
+        case "action.chat":
+            isChatVisible.toggle()
+        case "action.settings":
+            openSettings()
+        default:
+            // A course: the schedule is where a course's own shape lives, so that's where
+            // picking one lands. Selecting the specific course within the grid would need
+            // ScheduleView to accept an incoming selection — worth doing, not done here.
+            if command.kind == .course {
+                selection.wrappedValue = .schedule
+            }
+        }
     }
 
     private var sidebar: some View {

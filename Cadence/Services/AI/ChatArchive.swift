@@ -4,7 +4,12 @@
 //
 //  Persisted chat conversations (docs/roadmap.md G3). One conversation is one markdown
 //  file under `<vault>/Cadence/Chats/`, readable and editable in Obsidian like anything
-//  else in the vault, and versioned by the existing auto-commit.
+//  else in the vault.
+//
+//  NOT VERSIONED, though. A `.gitignore` is written into the folder (see
+//  `gitignoreContents`): transcripts are working scratch rather than course material, and
+//  auto-push is wired up, so tracking them would send every conversation to a remote as a
+//  side effect of asking a question. Deleting that file opts back in.
 //
 //  THE DIRECTORY IS THE LIST. There is deliberately no SwiftData model mirroring these
 //  files. An index would be a second copy to keep in sync and to invalidate, which is the
@@ -256,12 +261,34 @@ nonisolated enum ChatArchive {
             .sorted { $0.updated > $1.updated }
     }
 
+    /// Contents of the `.gitignore` written alongside the conversations.
+    ///
+    /// Chat transcripts are kept OUT of the vault's git history: they are working scratch
+    /// rather than course material, and auto-push is wired up, so tracking them would send
+    /// every conversation to a remote as a side effect of asking a question.
+    ///
+    /// A nested `.gitignore` inside the folder Cadence owns, rather than a line appended to
+    /// the vault's root `.gitignore`. The root file belongs to the user — appending to it
+    /// risks duplicating entries on every launch, and reordering or clobbering rules they
+    /// wrote themselves. This file is entirely ours, so writing it is idempotent and can
+    /// never damage anything.
+    ///
+    /// `!.gitignore` keeps the ignore file itself tracked, so the rule travels with a clone
+    /// rather than silently not applying on a second Mac.
+    static let gitignoreContents = """
+    # Cadence chat transcripts — working scratch, deliberately not versioned.
+    # Delete this file if you'd rather keep conversations in your vault's history.
+    *
+    !.gitignore
+    """
+
     /// Writes a conversation, creating the folder if needed. Returns its vault-relative
     /// path so the caller can report the change to the version-control layer.
     @discardableResult
     static func save(_ conversation: Conversation, vaultURL: URL) throws -> String {
         let folder = folderURL(vaultURL: vaultURL)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        writeGitignoreIfAbsent(in: folder)
 
         // A rename changes the slug, so any file already holding this id is removed first —
         // otherwise the old name lingers and the conversation appears twice in the list.
@@ -275,6 +302,18 @@ nonisolated enum ChatArchive {
 
     static func delete(_ conversation: Conversation, vaultURL: URL) {
         removeFiles(forID: conversation.id, in: folderURL(vaultURL: vaultURL), keeping: nil)
+    }
+
+    /// Writes the ignore file only when it isn't already there.
+    ///
+    /// IF-ABSENT, not always: the comment in `gitignoreContents` invites the user to delete
+    /// the file if they *do* want conversations versioned. Rewriting it on every save would
+    /// undo that choice on the next message. Failure is ignored — an unwritable ignore file
+    /// must not block saving the conversation itself.
+    private static func writeGitignoreIfAbsent(in folder: URL) {
+        let url = folder.appendingPathComponent(".gitignore")
+        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        try? gitignoreContents.write(to: url, atomically: true, encoding: .utf8)
     }
 
     /// Removes every file whose frontmatter carries `id`, except `keeping`. Matching on the
