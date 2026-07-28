@@ -180,9 +180,12 @@ final class NotificationManager: NSObject {
     }
 
     private func scheduleClassAlerts(sessions: [UpcomingSession]) async {
+        // `now` makes the planner drop courses whose term has ended — otherwise last
+        // semester's 9am lecture keeps waking the user in January.
         let planned = ClassNotificationPlanner.plan(
             for: sessions,
-            minutesBeforeClass: settingsStore.minutesBeforeClass
+            minutesBeforeClass: settingsStore.minutesBeforeClass,
+            now: .now
         )
         for notification in planned {
             var components = DateComponents()

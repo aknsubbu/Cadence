@@ -31,6 +31,10 @@ nonisolated struct DeadlineSnapshot: Identifiable, Hashable, Sendable {
     var completedDate: Date? = nil
     /// `nil` means "no calendar event linked yet".
     var eventIdentifier: String?
+    /// Marks earned/available (docs/roadmap.md G7). Defaulted so call sites predating
+    /// grading still compile.
+    var pointsEarned: Double? = nil
+    var pointsPossible: Double? = nil
 }
 
 extension DeadlineSnapshot {
@@ -48,6 +52,8 @@ extension DeadlineSnapshot {
         isComplete = deadline.isComplete
         completedDate = deadline.completedDate
         eventIdentifier = deadline.eventIdentifier
+        pointsEarned = deadline.pointsEarned
+        pointsPossible = deadline.pointsPossible
     }
 }
 

@@ -135,7 +135,7 @@ second Mac has three writers — local app, vault files, cloud — with no recon
 story for any pair. `README.md` currently lists CloudKit as gap #1 and import-back as #2;
 that order should flip.
 
-### G6. No concept of a term — the schedule is eternal — `TODO`
+### G6. No concept of a term — the schedule is eternal — `DONE`
 
 `SessionBlock` is weekday + start/end minutes + location + instructor + type. No date range
 anywhere, and `Course` has no start/end date either. So:
@@ -147,6 +147,17 @@ anywhere, and `Course` has no start/end date either. So:
   change, or a cancelled lecture.
 - `ClassNotificationPlanner` will fire notifications straight through winter break.
 
+**Wired consumers:** `UpcomingSession.meets(on:)` is the single predicate; through it,
+the Today card, the next-class countdown, the menu bar and `GetScheduleTool` all honour
+term bounds and exclusions. `ClassNotificationPlanner` honours term bounds only.
+
+**Known limitation — holiday notifications.** Class alerts are REPEATING weekly
+`UNCalendarNotificationTrigger`s, and a weekly repeat cannot skip one occurrence. So a
+finished course sends nothing (expressible: schedule it or don't), but a single excluded
+day inside a live term still fires. Fixing it means abandoning repeating triggers for
+individually-dated ones over a rolling window, re-scheduled as the window advances — a
+real change to `NotificationManager`'s teardown-and-rebuild model, not a parameter.
+
 **Decided — scope: `Course.termStart` / `termEnd` plus a vault-level excluded-dates list.**
 Per-session date overrides (alternate-week labs, one-off room changes, cancelled lectures)
 are explicitly out of this pass: they would reach into `SessionBlock`, the schedule grid,
@@ -156,13 +167,25 @@ the eternal-course, holiday-notification and mixed-term-analytics problems.
 Also unblocks the Tier 2 "periodic `.ics` re-sync" item, which needs a date model to
 reconcile against.
 
-### G7. `Deadline` has no weight or score — `TODO`
+### G7. `Deadline` has no weight or score — `DONE (points only)`
 
 Spec Tier 3 lists "what score do I need on the final", but there is no data model under
 it. `Deadline` is `{title, dueDate, isComplete, completedDate}` — no points possible, no
-points earned, no category weight. Adding optional `pointsEarned` / `pointsPossible` /
-`weightCategory` is small and CloudKit-safe, and makes analytics answer the question
-students actually care about.
+points earned, no category weight.
+
+**Shipped: points only.** `pointsEarned` / `pointsPossible`, both optional, round-tripping
+through `deadlines.json` as omit-when-nil. Analytics gains a "Graded Work" tile showing
+the percentage across work that has actually been marked.
+
+**`weightCategory` deliberately dropped.** A bare category string on each deadline gives
+no denominator — "homework is 30% of the grade" lives on the COURSE, not the assignment —
+so shipping it would have looked like closing the grade gap without closing it. What
+exists now answers "how am I doing on graded work" honestly. A real final-grade
+projection needs course-level category weights and is a separate change.
+
+**The rule that matters:** an assignment with a total but no mark yet is EXCLUDED, not
+counted as zero. Counting it would collapse the average the moment a syllabus was entered
+and let it climb through the term for reasons unrelated to performance.
 
 ### G8. Analytics: one course at a time, no time axis — `TODO`
 

@@ -24,6 +24,11 @@ struct CourseEditorView: View {
     @State private var defaultInstructor: String
     @State private var colorHex: String
     @State private var sessions: [SessionBlock]
+    /// Term bounds are opt-in: a course with no term set behaves exactly as it did
+    /// before terms existed (meets forever), so the toggle starts off for old data.
+    @State private var hasTerm: Bool
+    @State private var termStart: Date
+    @State private var termEnd: Date
     @State private var validationError: CourseCodeValidator.ValidationError?
     @State private var showDeleteConfirmation = false
 
@@ -35,6 +40,13 @@ struct CourseEditorView: View {
         _defaultInstructor = State(initialValue: courseToEdit?.defaultInstructor ?? "")
         _colorHex = State(initialValue: courseToEdit?.colorHex ?? (CoursePalette.presets.first ?? "#ec3013"))
         _sessions = State(initialValue: courseToEdit?.sessions ?? [])
+        let start = courseToEdit?.termStart
+        let end = courseToEdit?.termEnd
+        _hasTerm = State(initialValue: start != nil || end != nil)
+        _termStart = State(initialValue: start ?? .now)
+        // Defaults to roughly a semester out, so switching the toggle on doesn't produce
+        // a zero-length term that immediately hides the course.
+        _termEnd = State(initialValue: end ?? Calendar.current.date(byAdding: .month, value: 4, to: start ?? .now) ?? .now)
     }
 
     private var isEditing: Bool {
@@ -49,6 +61,22 @@ struct CourseEditorView: View {
                     TextField("Name", text: $name)
                     TextField("Default Instructor", text: $defaultInstructor)
                     colorPicker
+                }
+
+                Section {
+                    Toggle("Set term dates", isOn: $hasTerm)
+                    if hasTerm {
+                        DatePicker("First day", selection: $termStart, displayedComponents: .date)
+                        DatePicker("Last day", selection: $termEnd, in: termStart..., displayedComponents: .date)
+                    }
+                } header: {
+                    Text("Term")
+                } footer: {
+                    Text(hasTerm
+                        ? "Both days are inclusive. Outside them this course won't appear on Today, won't drive the next-class countdown, and won't send class notifications."
+                        : "Without term dates this course meets every week forever \u{2014} including after the semester ends.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section {
@@ -143,13 +171,17 @@ struct CourseEditorView: View {
             courseToEdit.defaultInstructor = defaultInstructor
             courseToEdit.colorHex = colorHex
             courseToEdit.sessions = sessions
+            courseToEdit.termStart = hasTerm ? termStart : nil
+            courseToEdit.termEnd = hasTerm ? termEnd : nil
         } else {
             let newCourse = Course(
                 code: trimmedCode,
                 name: trimmedName,
                 defaultInstructor: defaultInstructor,
                 colorHex: colorHex,
-                sessions: sessions
+                sessions: sessions,
+                termStart: hasTerm ? termStart : nil,
+                termEnd: hasTerm ? termEnd : nil
             )
             modelContext.insert(newCourse)
         }

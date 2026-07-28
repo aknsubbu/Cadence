@@ -39,11 +39,31 @@ nonisolated struct CourseAnalyticsResult: Sendable, Equatable {
     var deadlinesMissed: Int
     var deadlinesPending: Int
     var reviewsCompleted: Int
+    /// Marks earned across graded work, and the total available on that same work
+    /// (docs/roadmap.md G7). Both `0` when nothing is graded yet.
+    ///
+    /// ONLY GRADED WORK COUNTS. A deadline is included when it carries BOTH an earned
+    /// and a possible score. An assignment with a total but no mark yet is excluded
+    /// rather than counted as zero — otherwise the average would collapse the moment a
+    /// syllabus was entered, and would climb as the term went on for reasons that had
+    /// nothing to do with performance.
+    var pointsEarned: Double
+    var pointsPossible: Double
+    /// Count of deadlines contributing to the two totals above, so the UI can say
+    /// "across 4 graded items" rather than implying it covers everything.
+    var gradedCount: Int
 
     /// Total deadlines counted across every bucket — for an empty-state check
     /// ("this course has no deadline data yet").
     var totalDeadlines: Int {
         deadlinesHit + deadlinesLate + deadlinesOnTimeUnknown + deadlinesMissed + deadlinesPending
+    }
+
+    /// Percentage across graded work, or `nil` when nothing is graded — deliberately not
+    /// `0`, which would render as "0%" and read as failing rather than as unknown.
+    var gradePercent: Double? {
+        guard gradedCount > 0, pointsPossible > 0 else { return nil }
+        return pointsEarned / pointsPossible * 100
     }
 }
 
@@ -87,6 +107,16 @@ nonisolated enum CourseAnalytics {
             }
         }
 
+        // Only work that carries BOTH a mark and a total — see `pointsEarned`'s note on
+        // why an ungraded assignment must not be folded in as a zero.
+        let graded = courseDeadlines.compactMap { deadline -> (earned: Double, possible: Double)? in
+            guard let earned = deadline.pointsEarned,
+                  let possible = deadline.pointsPossible,
+                  possible > 0
+            else { return nil }
+            return (earned, possible)
+        }
+
         return CourseAnalyticsResult(
             courseCode: course.code,
             topicsLogged: courseTopics.count,
@@ -95,7 +125,10 @@ nonisolated enum CourseAnalytics {
             deadlinesOnTimeUnknown: unknown,
             deadlinesMissed: missed,
             deadlinesPending: pending,
-            reviewsCompleted: courseReviewEvents.count
+            reviewsCompleted: courseReviewEvents.count,
+            pointsEarned: graded.reduce(0) { $0 + $1.earned },
+            pointsPossible: graded.reduce(0) { $0 + $1.possible },
+            gradedCount: graded.count
         )
     }
 }

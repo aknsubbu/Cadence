@@ -38,11 +38,37 @@ nonisolated enum ClassNotificationPlanner {
     /// 15-minute lead fires at 7:45 Monday, but a large enough lead could cross
     /// midnight), the trigger's weekday rolls back to the previous day so the
     /// alert actually fires before class rather than 6 days later.
+    ///
+    /// TERM BOUNDS ARE HONOURED; SINGLE-DAY EXCLUSIONS ARE NOT — and that asymmetry is
+    /// forced by the trigger type, not an oversight. These become REPEATING weekly
+    /// `UNCalendarNotificationTrigger`s, and a weekly repeat has no way to skip one
+    /// occurrence. So:
+    ///
+    /// - A course outside its term produces NO notifications at all. That is expressible
+    ///   with a repeating trigger (schedule it or don't), and it fixes the loudest version
+    ///   of the bug: last semester's 9am lecture waking you up in January.
+    /// - A single excluded day inside a live term still fires. Suppressing it would mean
+    ///   abandoning repeating triggers for individually-dated ones over a rolling window,
+    ///   re-scheduled as the window advances — a real change to `NotificationManager`'s
+    ///   teardown-and-rebuild model, not a parameter here.
+    ///
+    /// Recorded in docs/roadmap.md rather than left for someone to rediscover.
+    ///
+    /// - Parameter now: the instant term bounds are evaluated against. Injected rather
+    ///   than read from `Date.now` so this stays testable, per the file's contract.
     static func plan(
         for sessions: [UpcomingSession],
-        minutesBeforeClass: Int
+        minutesBeforeClass: Int,
+        now: Date? = nil,
+        calendar: Calendar = Calendar(identifier: .gregorian)
     ) -> [PlannedNotification] {
-        sessions.map { session in
+        // A nil `now` means "don't filter by term" — keeps every existing call site's
+        // behaviour identical rather than silently depending on a clock they didn't pass.
+        let live = now.map { instant in
+            sessions.filter { $0.isActive(on: instant, calendar: calendar) }
+        } ?? sessions
+
+        return live.map { session in
             let alertMinutes = session.startMinutes - minutesBeforeClass
             let (dayOffset, wrappedMinutes) = wrap(alertMinutes)
             let weekday = rolled(session.weekday, byDays: dayOffset)

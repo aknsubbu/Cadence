@@ -41,6 +41,7 @@ struct CadenceApp: App {
     @State private var notesIndex: NotesIndexModel
     @State private var notificationManager: NotificationManager
     @State private var aiAvailability = AIAvailabilityManager()
+    @State private var academicCalendar = AcademicCalendarStore()
     private let modelContainer: SwiftData.ModelContainer
 
     init() {
@@ -109,6 +110,7 @@ struct CadenceApp: App {
                 .environment(notesIndex)
                 .environment(notificationManager)
                 .environment(aiAvailability)
+                .environment(academicCalendar)
                 // Populate an empty store from the vault's own files before anything
                 // else runs. This is the fresh-clone case: without it, cloning the vault
                 // onto a second Mac opens an empty app despite every course, deadline and
@@ -116,6 +118,7 @@ struct CadenceApp: App {
                 // empty — a full disk-wins import on every launch would revert whatever
                 // was edited in-app since the last export pass.
                 .task { importVaultIfStoreIsEmpty() }
+                .task { academicCalendar.reload(vaultURL: vaultManager.currentVaultURL) }
                 .task { versionControl.activate() }
                 .task { notesIndex.activate() }
                 .task { await notificationManager.activate() }
@@ -141,12 +144,14 @@ struct CadenceApp: App {
                 .environment(notesIndex)
                 .environment(notificationManager)
                 .environment(aiAvailability)
+                .environment(academicCalendar)
                 .modelContainer(modelContainer)
                 .preferredColorScheme(.dark)
         }
 
         MenuBarExtra {
             MenuBarContentView()
+                .environment(academicCalendar)
                 .modelContainer(modelContainer)
                 .preferredColorScheme(.dark)
         } label: {

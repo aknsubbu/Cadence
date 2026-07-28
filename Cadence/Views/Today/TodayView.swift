@@ -31,13 +31,18 @@ struct TodayView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(CalendarSyncManager.self) private var calendarSync
     @Environment(VaultChangePublisher.self) private var changePublisher
+    @Environment(AcademicCalendarStore.self) private var academicCalendar
 
     @Query(sort: \Course.name) private var courses: [Course]
     @Query(sort: \Deadline.dueDate) private var deadlines: [Deadline]
     @Query(sort: \Topic.nextReviewDate) private var topics: [Topic]
 
     private var todaySessions: [UpcomingSession] {
-        NextClassCalculator.sessions(among: UpcomingSession.all(from: courses), onSameDayAs: .now)
+        NextClassCalculator.sessions(
+            among: UpcomingSession.all(from: courses),
+            onSameDayAs: .now,
+            academicCalendar: academicCalendar.calendar
+        )
     }
 
     private var deadlinesDueToday: [DeadlineSnapshot] {

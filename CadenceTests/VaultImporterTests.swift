@@ -333,4 +333,98 @@ struct VaultImporterTests {
         #expect(!report.changedAnything)
         #expect(report.summary == "Everything already matched the vault.")
     }
+
+    // MARK: - Term bounds and points round-trip
+
+    @Test func termBoundsSurviveExportAndImport() throws {
+        let vault = try makeVault()
+        defer { try? FileManager.default.removeItem(at: vault) }
+        let context = try makeContext()
+
+        var ml = course()
+        var components = DateComponents()
+        components.year = 2026
+        components.month = 9
+        components.day = 1
+        let start = try #require(Calendar.current.date(from: components))
+        components.month = 12
+        components.day = 12
+        let end = try #require(Calendar.current.date(from: components))
+        ml.termStart = start
+        ml.termEnd = end
+
+        try write(VaultSnapshot(courses: [ml], deadlines: []), to: vault)
+        try VaultImporter.importAll(vaultURL: vault, modelContext: context)
+
+        let stored = try #require(try context.fetch(FetchDescriptor<Course>()).first)
+        let calendar = Calendar.current
+        // Compared by day: course.yaml records a date, not an instant.
+        #expect(calendar.isDate(try #require(stored.termStart), inSameDayAs: start))
+        #expect(calendar.isDate(try #require(stored.termEnd), inSameDayAs: end))
+    }
+
+    @Test func aCourseWithNoTermStillRoundTripsAndStaysUnbounded() throws {
+        let vault = try makeVault()
+        defer { try? FileManager.default.removeItem(at: vault) }
+        let context = try makeContext()
+
+        // The pre-terms file shape: no termStart/termEnd keys at all.
+        try write(VaultSnapshot(courses: [course()], deadlines: []), to: vault)
+        let yaml = try String(
+            contentsOf: vault.appendingPathComponent("ML/course.yaml"),
+            encoding: .utf8
+        )
+        #expect(!yaml.contains("termStart"))
+
+        try VaultImporter.importAll(vaultURL: vault, modelContext: context)
+        let stored = try #require(try context.fetch(FetchDescriptor<Course>()).first)
+        #expect(stored.termStart == nil)
+        #expect(stored.termEnd == nil)
+    }
+
+    @Test func deadlinePointsSurviveExportAndImport() throws {
+        let vault = try makeVault()
+        defer { try? FileManager.default.removeItem(at: vault) }
+        let context = try makeContext()
+
+        let graded = DeadlineExportSnapshot(
+            id: UUID(), courseCode: "ML", title: "PS3", dueDate: .now, isComplete: true,
+            pointsEarned: 18, pointsPossible: 20
+        )
+        let ungraded = DeadlineExportSnapshot(
+            id: UUID(), courseCode: "ML", title: "Final", dueDate: .now, isComplete: false,
+            pointsPossible: 100
+        )
+
+        try write(VaultSnapshot(courses: [course()], deadlines: [graded, ungraded]), to: vault)
+        try VaultImporter.importAll(vaultURL: vault, modelContext: context)
+
+        let stored = try context.fetch(FetchDescriptor<Deadline>())
+        let ps3 = try #require(stored.first { $0.title == "PS3" })
+        #expect(ps3.pointsEarned == 18)
+        #expect(ps3.pointsPossible == 20)
+
+        // An unmarked assignment must come back unmarked, not as a zero.
+        let final = try #require(stored.first { $0.title == "Final" })
+        #expect(final.pointsEarned == nil)
+        #expect(final.pointsPossible == 100)
+    }
+
+    @Test func anUngradedDeadlineOmitsThePointKeysEntirely() throws {
+        let vault = try makeVault()
+        defer { try? FileManager.default.removeItem(at: vault) }
+
+        try write(
+            VaultSnapshot(
+                courses: [course()],
+                deadlines: [DeadlineExportSnapshot(id: UUID(), courseCode: "ML", title: "PS3", dueDate: .now, isComplete: false)]
+            ),
+            to: vault
+        )
+
+        let json = try String(contentsOf: vault.appendingPathComponent("ML/deadlines.json"), encoding: .utf8)
+        // Omit-when-nil, so an old vault's file is unchanged by this feature existing.
+        #expect(!json.contains("pointsEarned"))
+        #expect(!json.contains("pointsPossible"))
+    }
 }

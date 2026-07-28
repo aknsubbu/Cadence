@@ -54,6 +54,10 @@ nonisolated struct CourseSnapshot: Sendable, Equatable {
     var defaultInstructor: String
     var colorHex: String
     var sessions: [SessionSnapshot]
+    /// Term bounds (docs/roadmap.md G6). Omitted from course.yaml when nil, which is
+    /// exactly the pre-terms file — an old vault round-trips byte-identically.
+    var termStart: Date? = nil
+    var termEnd: Date? = nil
 }
 
 nonisolated struct DeadlineExportSnapshot: Sendable, Equatable {
@@ -66,6 +70,9 @@ nonisolated struct DeadlineExportSnapshot: Sendable, Equatable {
     /// deadlines.json entirely — see docs/on-disk-format.md. Defaulted so every
     /// pre-Sprint-8 call site (tests, existing snapshots) still compiles.
     var completedDate: Date? = nil
+    /// Marks earned/available (docs/roadmap.md G7). Both omit-when-nil.
+    var pointsEarned: Double? = nil
+    var pointsPossible: Double? = nil
 }
 
 nonisolated struct TopicExportSnapshot: Sendable, Equatable {
@@ -115,6 +122,16 @@ nonisolated struct VaultExporter: Sendable {
             (key("colorHex"), scalar(course.colorHex, quoted: true)),
         ]
 
+        // Term bounds are omit-when-nil, and written as plain yyyy-MM-dd: this records
+        // DAYS, so an ISO-8601 instant would imply precision the data lacks and shift
+        // across time zones for anyone editing the file by hand.
+        if let start = course.termStart {
+            pairs.append((key("termStart"), scalar(dayString(start), quoted: true)))
+        }
+        if let end = course.termEnd {
+            pairs.append((key("termEnd"), scalar(dayString(end), quoted: true)))
+        }
+
         let sessionNodes = course.sessions.map(sessionNode(_:))
         pairs.append((key("sessions"), Node(sessionNodes, .implicit, .any)))
 
@@ -147,6 +164,24 @@ nonisolated struct VaultExporter: Sendable {
         Node(string, .implicit, (quoted || string.isEmpty) ? .doubleQuoted : .any)
     }
 
+    /// `yyyy-MM-dd` for term bounds — a stable file format, not display text.
+    ///
+    /// POSIX locale so the FORMAT doesn't shift with the device's locale, but the LOCAL
+    /// time zone, because these are day-only values compared against the user's own
+    /// calendar. Parsing as UTC would place "2026-09-01" on 31 August for anyone west of
+    /// Greenwich, moving the first day of term. Shared by the writer and `decodeCourse`.
+    static func dayFormatter() -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }
+
+    private func dayString(_ date: Date) -> String {
+        Self.dayFormatter().string(from: date)
+    }
+
     private func timeString(_ minutes: Int) -> String {
         let clamped = max(0, minutes)
         return String(format: "%02d:%02d", clamped / 60, clamped % 60)
@@ -166,7 +201,9 @@ nonisolated struct VaultExporter: Sendable {
                     title: $0.title,
                     dueDate: $0.dueDate,
                     isComplete: $0.isComplete,
-                    completedDate: $0.completedDate
+                    completedDate: $0.completedDate,
+                    pointsEarned: $0.pointsEarned,
+                    pointsPossible: $0.pointsPossible
                 )
             }
         let encoder = JSONEncoder()
@@ -287,13 +324,19 @@ nonisolated struct VaultExporter: Sendable {
                 sessionType: type
             )
         }
+        let dayFormatter = Self.dayFormatter()
         return CourseSnapshot(
             id: id,
             code: dto.code,
             name: dto.name,
             defaultInstructor: dto.defaultInstructor,
             colorHex: dto.colorHex,
-            sessions: sessions
+            sessions: sessions,
+            // A malformed date reads as "no term set" rather than throwing: this file is
+            // hand-editable, and one mistyped date shouldn't make the whole course
+            // unreadable and drop it out of the app.
+            termStart: dto.termStart.flatMap(dayFormatter.date(from:)),
+            termEnd: dto.termEnd.flatMap(dayFormatter.date(from:))
         )
     }
 
@@ -309,7 +352,9 @@ nonisolated struct VaultExporter: Sendable {
                 title: dto.title,
                 dueDate: dto.dueDate,
                 isComplete: dto.isComplete,
-                completedDate: dto.completedDate
+                completedDate: dto.completedDate,
+                pointsEarned: dto.pointsEarned,
+                pointsPossible: dto.pointsPossible
             )
         }
     }
@@ -350,6 +395,12 @@ nonisolated struct VaultExporter: Sendable {
         let name: String
         let defaultInstructor: String
         let colorHex: String
+        /// Optional so a pre-terms `course.yaml` — and one a user wrote by hand without
+        /// them — still decodes. Kept as `String` rather than `Date` because the file
+        /// carries `yyyy-MM-dd`, which `YAMLDecoder` would otherwise interpret with its
+        /// own date handling; parsing is done explicitly in `decodeCourse`.
+        let termStart: String?
+        let termEnd: String?
         let sessions: [SessionFileDTO]
     }
 
@@ -373,6 +424,9 @@ nonisolated struct VaultExporter: Sendable {
         /// encode and a missing key decodes to `nil` — exactly the on-disk-format.md
         /// "include when non-nil, omit when nil" rule, with no manual encode/decode.
         let completedDate: Date?
+        /// Same omit-when-nil synthesis as `completedDate`.
+        let pointsEarned: Double?
+        let pointsPossible: Double?
     }
 
     private struct TopicFileDTO: Codable {

@@ -156,7 +156,9 @@ enum VaultSnapshotBuilder {
                     instructorOverride: block.instructorOverride,
                     sessionType: block.sessionType
                 )
-            }
+            },
+            termStart: course.termStart,
+            termEnd: course.termEnd
         )
     }
 
@@ -167,7 +169,9 @@ enum VaultSnapshotBuilder {
             title: deadline.title,
             dueDate: deadline.dueDate,
             isComplete: deadline.isComplete,
-            completedDate: deadline.completedDate
+            completedDate: deadline.completedDate,
+            pointsEarned: deadline.pointsEarned,
+            pointsPossible: deadline.pointsPossible
         )
     }
 

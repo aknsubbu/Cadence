@@ -26,6 +26,11 @@ struct DeadlineEditorView: View {
     @State private var title: String
     @State private var courseCode: String
     @State private var dueDate: Date
+    /// Points are entered as text so the fields can be genuinely EMPTY. A `Double` bound
+    /// through a number formatter shows 0, and "0 out of 0" is a different claim from
+    /// "not graded yet" — the first would drag an ungraded assignment into the average.
+    @State private var pointsEarnedText: String
+    @State private var pointsPossibleText: String
     @State private var validationMessage: String?
 
     init(
@@ -40,6 +45,8 @@ struct DeadlineEditorView: View {
         _title = State(initialValue: deadlineToEdit?.title ?? "")
         _courseCode = State(initialValue: deadlineToEdit?.courseCode ?? courses.first?.code ?? "")
         _dueDate = State(initialValue: deadlineToEdit?.dueDate ?? Self.defaultDueDate(onDay: defaultDueDate))
+        _pointsEarnedText = State(initialValue: Self.text(from: deadlineToEdit?.pointsEarned))
+        _pointsPossibleText = State(initialValue: Self.text(from: deadlineToEdit?.pointsPossible))
     }
 
     private var isEditing: Bool {
@@ -63,6 +70,27 @@ struct DeadlineEditorView: View {
                             }
                         }
                         DatePicker("Due", selection: $dueDate)
+                    }
+
+                    Section {
+                        LabeledContent("Score") {
+                            HStack(spacing: CadenceSpacing.sm) {
+                                TextField("—", text: $pointsEarnedText)
+                                    .frame(width: 70)
+                                    .multilineTextAlignment(.trailing)
+                                Text("out of")
+                                    .foregroundStyle(.secondary)
+                                TextField("—", text: $pointsPossibleText)
+                                    .frame(width: 70)
+                                    .multilineTextAlignment(.trailing)
+                            }
+                        }
+                    } header: {
+                        Text("Grading")
+                    } footer: {
+                        Text("Optional. Leave the score blank until it's marked \u{2014} an ungraded assignment is excluded from your average rather than counted as zero.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                 }
 
@@ -104,9 +132,17 @@ struct DeadlineEditorView: View {
             deadlineToEdit.title = trimmedTitle
             deadlineToEdit.courseCode = courseCode
             deadlineToEdit.dueDate = dueDate
+            deadlineToEdit.pointsEarned = Self.points(from: pointsEarnedText)
+            deadlineToEdit.pointsPossible = Self.points(from: pointsPossibleText)
             deadline = deadlineToEdit
         } else {
-            let newDeadline = Deadline(courseCode: courseCode, title: trimmedTitle, dueDate: dueDate)
+            let newDeadline = Deadline(
+                courseCode: courseCode,
+                title: trimmedTitle,
+                dueDate: dueDate,
+                pointsEarned: Self.points(from: pointsEarnedText),
+                pointsPossible: Self.points(from: pointsPossibleText)
+            )
             modelContext.insert(newDeadline)
             deadline = newDeadline
         }
@@ -128,6 +164,22 @@ struct DeadlineEditorView: View {
     /// docs/on-disk-format.md's example dueDate). `day` lets a date picked in
     /// DeadlineCalendarView pre-fill the due date while keeping the same
     /// end-of-day time convention.
+    /// Blank or unparseable text means "not set" — never 0, which would read as a real
+    /// score of zero. A negative value is likewise treated as unset rather than clamped,
+    /// since there is no sensible negative score.
+    static func points(from text: String) -> Double? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, let value = Double(trimmed), value >= 0 else { return nil }
+        return value
+    }
+
+    /// Renders a stored value back into the field, dropping a pointless ".0" so an
+    /// integer score round-trips as "18" rather than "18.0".
+    static func text(from value: Double?) -> String {
+        guard let value else { return "" }
+        return value == value.rounded() ? String(Int(value)) : String(value)
+    }
+
     private static func defaultDueDate(onDay day: Date? = nil) -> Date {
         let calendar = Calendar.current
         let endOfDay = calendar.date(

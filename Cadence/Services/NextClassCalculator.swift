@@ -28,6 +28,39 @@ nonisolated struct UpcomingSession: Identifiable, Hashable, Sendable {
     var weekday: Weekday
     var startMinutes: Int
     var endMinutes: Int
+    /// Copied from the owning `Course` so the pure calculator can honour term bounds
+    /// without reaching back into SwiftData. `nil` means unbounded — the pre-terms
+    /// behaviour, and still the default.
+    var termStart: Date?
+    var termEnd: Date?
+
+    init(
+        id: UUID,
+        courseCode: String,
+        courseName: String,
+        colorHex: String,
+        instructor: String,
+        location: String,
+        sessionType: SessionType,
+        weekday: Weekday,
+        startMinutes: Int,
+        endMinutes: Int,
+        termStart: Date? = nil,
+        termEnd: Date? = nil
+    ) {
+        self.id = id
+        self.courseCode = courseCode
+        self.courseName = courseName
+        self.colorHex = colorHex
+        self.instructor = instructor
+        self.location = location
+        self.sessionType = sessionType
+        self.weekday = weekday
+        self.startMinutes = startMinutes
+        self.endMinutes = endMinutes
+        self.termStart = termStart
+        self.termEnd = termEnd
+    }
 }
 
 extension UpcomingSession {
@@ -47,10 +80,34 @@ extension UpcomingSession {
                     sessionType: block.sessionType,
                     weekday: block.weekday,
                     startMinutes: block.startMinutes,
-                    endMinutes: block.endMinutes
+                    endMinutes: block.endMinutes,
+                    termStart: course.termStart,
+                    termEnd: course.termEnd
                 )
             }
         }
+    }
+
+    /// Whether this meeting actually happens on `date` — the right weekday, inside the
+    /// course's term, and not on an excluded day.
+    ///
+    /// This is the single predicate every "does class happen" question routes through, so
+    /// the Today card, the next-class countdown and the schedule can't drift apart on
+    /// what counts as a meeting.
+    func meets(
+        on date: Date,
+        calendar: Calendar = Calendar(identifier: .gregorian),
+        academicCalendar: AcademicCalendar = .empty
+    ) -> Bool {
+        guard calendar.component(.weekday, from: date) == weekday.calendarWeekday else { return false }
+        guard AcademicCalendar.isWithinTerm(date, start: termStart, end: termEnd, calendar: calendar) else { return false }
+        return !academicCalendar.isExcluded(date, calendar: calendar)
+    }
+
+    /// Whether the course is still running as of `date`. Used to separate current courses
+    /// from finished ones without deleting anything.
+    func isActive(on date: Date, calendar: Calendar = Calendar(identifier: .gregorian)) -> Bool {
+        AcademicCalendar.isWithinTerm(date, start: termStart, end: termEnd, calendar: calendar)
     }
 }
 
@@ -78,12 +135,18 @@ nonisolated enum NextClassCalculator {
     static func nextClass(
         among sessions: [UpcomingSession],
         now: Date,
-        calendar: Calendar = Calendar(identifier: .gregorian)
+        calendar: Calendar = Calendar(identifier: .gregorian),
+        academicCalendar: AcademicCalendar = .empty
     ) -> Outcome? {
         var best: (session: UpcomingSession, start: Date, end: Date)?
 
         for session in sessions {
-            guard let occurrence = nextOccurrence(of: session, from: now, calendar: calendar) else { continue }
+            guard let occurrence = nextOccurrence(
+                of: session,
+                from: now,
+                calendar: calendar,
+                academicCalendar: academicCalendar
+            ) else { continue }
             if let current = best {
                 if occurrence.start < current.start {
                     best = (session, occurrence.start, occurrence.end)
@@ -104,18 +167,16 @@ nonisolated enum NextClassCalculator {
 
     /// All sessions occurring on `now`'s calendar day, sorted chronologically —
     /// used by the Today view. Does not consider time-of-day (includes sessions
-    /// that have already ended today).
+    /// that have already ended today), but does honour term bounds and exclusions:
+    /// a finished course, or a public holiday, means no classes today.
     static func sessions(
         among sessions: [UpcomingSession],
         onSameDayAs now: Date,
-        calendar: Calendar = Calendar(identifier: .gregorian)
+        calendar: Calendar = Calendar(identifier: .gregorian),
+        academicCalendar: AcademicCalendar = .empty
     ) -> [UpcomingSession] {
-        let calendarWeekdayNumber = calendar.component(.weekday, from: now)
-        guard let todayWeekday = Weekday.allCases.first(where: { $0.calendarWeekday == calendarWeekdayNumber }) else {
-            return []
-        }
-        return sessions
-            .filter { $0.weekday == todayWeekday }
+        sessions
+            .filter { $0.meets(on: now, calendar: calendar, academicCalendar: academicCalendar) }
             .sorted { $0.startMinutes < $1.startMinutes }
     }
 
@@ -132,34 +193,44 @@ nonisolated enum NextClassCalculator {
         }
     }
 
-    /// Finds the next start/end `Date` pair for one session, searching from
-    /// `now`'s calendar day forward through the next 7 days (inclusive), so a
-    /// Friday-only session found on a Saturday correctly rolls to next Friday
-    /// rather than being missed. Today's occurrence is only returned if it
-    /// hasn't fully ended yet (`end > now`); a same-day session that already
-    /// ended is skipped in favor of next week's occurrence.
+    /// How far ahead `nextOccurrence` will look for a session that actually meets.
+    ///
+    /// This used to be 7 days, which was exactly right when every session repeated weekly
+    /// forever: the next occurrence was always within one week. Exclusions break that —
+    /// a two-week reading break means the genuine next Monday lecture is 21 days out — so
+    /// the window has to span the longest break a term realistically contains. 120 days
+    /// also lets the search run off the end of a term and correctly return `nil` rather
+    /// than reporting a class for a course that has finished.
+    private static let searchWindowDays = 120
+
+    /// Finds the next start/end `Date` pair for one session, searching from `now`'s
+    /// calendar day forward. Today's occurrence is only returned if it hasn't fully ended
+    /// yet (`end > now`); a same-day session that already ended is skipped in favour of
+    /// the following one.
+    ///
+    /// Returns `nil` when the session never meets again in the window — which is exactly
+    /// what a course whose term has ended should produce.
     private static func nextOccurrence(
         of session: UpcomingSession,
         from now: Date,
-        calendar: Calendar
+        calendar: Calendar,
+        academicCalendar: AcademicCalendar
     ) -> (start: Date, end: Date)? {
-        let todayWeekdayNumber = calendar.component(.weekday, from: now)
         let startOfToday = calendar.startOfDay(for: now)
 
-        for offset in 0 ... 7 {
-            let candidateWeekdayNumber = ((todayWeekdayNumber - 1 + offset) % 7) + 1
-            guard let candidateWeekday = Weekday.allCases.first(where: { $0.calendarWeekday == candidateWeekdayNumber })
-            else { continue }
-            guard candidateWeekday == session.weekday else { continue }
+        for offset in 0 ... searchWindowDays {
+            guard let dayDate = calendar.date(byAdding: .day, value: offset, to: startOfToday) else { continue }
+            // One predicate for weekday, term bounds and exclusions together, shared with
+            // the Today view so the two can't disagree about whether class happens.
+            guard session.meets(on: dayDate, calendar: calendar, academicCalendar: academicCalendar) else { continue }
 
-            guard let dayDate = calendar.date(byAdding: .day, value: offset, to: startOfToday),
-                  let start = calendar.date(byAdding: .minute, value: session.startMinutes, to: dayDate),
+            guard let start = calendar.date(byAdding: .minute, value: session.startMinutes, to: dayDate),
                   let end = calendar.date(byAdding: .minute, value: session.endMinutes, to: dayDate)
             else { continue }
 
             if offset == 0, end <= now {
                 // Today's occurrence already fully passed; keep searching so the
-                // loop finds next week's occurrence at offset 7.
+                // loop finds the next one.
                 continue
             }
             return (start, end)

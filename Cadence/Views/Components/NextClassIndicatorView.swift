@@ -17,13 +17,19 @@ struct NextClassIndicatorView: View {
         case card
     }
 
+    @Environment(AcademicCalendarStore.self) private var academicCalendar
+
     let courses: [Course]
     var style: Style = .card
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let sessions = UpcomingSession.all(from: courses)
-            let outcome = NextClassCalculator.nextClass(among: sessions, now: context.date)
+            let outcome = NextClassCalculator.nextClass(
+                among: sessions,
+                now: context.date,
+                academicCalendar: academicCalendar.calendar
+            )
             switch style {
             case .compact: compactView(outcome)
             case .card: cardView(outcome)

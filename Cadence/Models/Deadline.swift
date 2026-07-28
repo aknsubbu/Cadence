@@ -40,6 +40,23 @@ final nonisolated class Deadline {
     /// record shape, which intentionally omits it.
     var eventIdentifier: String?
 
+    /// Marks earned and available on this piece of work (docs/roadmap.md G7).
+    ///
+    /// SCOPE, DELIBERATELY: points only, no category weights. Weights ("homework is 30%
+    /// of the grade") live on the course, not the assignment, so a bare category string
+    /// here would give no denominator and grade math still wouldn't be possible — it
+    /// would just look like it was. What this DOES answer honestly is "how am I doing on
+    /// the work that's been graded", which is the question a student actually has
+    /// mid-term. A real final-grade projection needs course-level weights and is a
+    /// separate change.
+    ///
+    /// `pointsPossible` without `pointsEarned` is the normal state for an ungraded
+    /// assignment: the total is known when it's set, the score only after it's marked.
+    /// Both optional and defaulted, so the CloudKit-eligible group's rules hold and no
+    /// migration is needed.
+    var pointsEarned: Double?
+    var pointsPossible: Double?
+
     init(
         id: UUID = UUID(),
         courseCode: String = "",
@@ -47,7 +64,9 @@ final nonisolated class Deadline {
         dueDate: Date = .now,
         isComplete: Bool = false,
         completedDate: Date? = nil,
-        eventIdentifier: String? = nil
+        eventIdentifier: String? = nil,
+        pointsEarned: Double? = nil,
+        pointsPossible: Double? = nil
     ) {
         self.id = id
         self.courseCode = courseCode
@@ -56,5 +75,7 @@ final nonisolated class Deadline {
         self.isComplete = isComplete
         self.completedDate = completedDate
         self.eventIdentifier = eventIdentifier
+        self.pointsEarned = pointsEarned
+        self.pointsPossible = pointsPossible
     }
 }

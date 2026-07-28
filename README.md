@@ -20,12 +20,12 @@ Concretely:
 | Area | What it does |
 |---|---|
 | **Today** | Landing screen — today's classes, deadlines due/overdue, reviews due. |
-| **Schedule** | Mon–Fri weekly grid of course sessions, "next class in Xh Ym" live countdown, tap-to-detail, one-time `.ics` drag-and-drop import, full manual CRUD. |
-| **Deadlines** | Add/edit/complete assignments and exams per course; sorted list + month-calendar view; countdown text; overdue flagging. Every deadline syncs to a dedicated macOS Calendar via EventKit. |
+| **Schedule** | Mon–Fri weekly grid of course sessions, optional term dates (a finished course stops appearing and stops notifying) and a vault-level no-class-days list, "next class in Xh Ym" live countdown, tap-to-detail, one-time `.ics` drag-and-drop import, full manual CRUD. |
+| **Deadlines** | Add/edit/complete assignments and exams per course; sorted list + month-calendar view; countdown text; overdue flagging; optional points earned/possible. Every deadline syncs to a dedicated macOS Calendar via EventKit. |
 | **Resources** | Per-course file shelf backed by each course's `Resources/` folder — two-way sync via an FSEvents watcher, so dropping a file in Finder or the app shelf shows up either way. Quick Look preview. |
 | **Library** | One browse-and-search surface over your vault: a note list grouped by course, a search field with a Keyword (FTS5) / Meaning (hybrid keyword + vector) toggle, and course/tag/kind/date filters in semantic mode. The detail pane renders the note itself — read-only — alongside its outline, backlinks, and metadata, with "Open in Obsidian" deep links for editing. |
 | **Review** | Spaced-repetition queue (SM-2) over `Topic`s that point at (never duplicate) a note; Again/Hard/Good/Easy grading; deep-links into the source note. |
-| **Analytics** | Per-course breakdown — topics logged, reviews completed, deadlines hit/late/missed/pending. Plain counts, not gamified. |
+| **Analytics** | Per-course breakdown — topics logged, reviews completed, deadlines hit/late/missed/pending, and a percentage across graded work. Plain counts, not gamified. |
 | **AI Chat** | A toggleable sidebar panel: Q&A grounded in your vault (RAG) plus your schedule/deadlines/review queue, backed by the Cadence Coach tool loop. Conversations are saved as markdown under `<vault>/Cadence/Chats/` — switch between them from the history button, rename by double-clicking the title, delete from the list. |
 | **Menu Bar** | `MenuBarExtra` glance: next class + due-today count, no need to open the app. |
 | **Notifications** | Local alert before each class; a daily digest of what's due. Off by default, no permission prompt until you opt in. |
@@ -134,5 +134,6 @@ Not covered by unit tests (by design, not oversight): the SwiftData model defini
 - **A topic isn't re-linked when its note is renamed.** `Topic.notePath` is the only link and a rename has no on-disk identity to follow, so the topic keeps pointing at the old path. Needs a stable note identity to fix properly.
 - **Some AI features are still unbuilt:** deadline extraction from syllabi, note→topic suggestions, and backlink-aware review questions (AI spec §3.3, §3.4, §3.7).
 - **No periodic `.ics` re-sync, no CLI companion, no command palette** — all Tier 2/3 items in the main spec, not yet built.
-- **No concept of an academic term.** Sessions are weekday + time with no date range, so a finished course keeps meeting forever and notifications fire through holidays.
+- **A holiday doesn't suppress that day's class notification.** Class alerts are repeating weekly triggers, which can't skip a single occurrence — term bounds are honoured (a finished course sends nothing), but a one-off no-class day inside a live term still fires. Needs a switch to individually-dated triggers.
+- **No final-grade projection.** Deadlines carry points earned/possible, but category weights ("homework is 30%") live on the course and don't exist yet, so Cadence reports a percentage across graded work rather than a projected grade.
 - **Two separate git repos, never to be confused:** this dev repo (the app's own source) and the user's vault repo (a completely separate, user-configured folder the *app* manages at runtime). See `CLAUDE.md` for the full rule.

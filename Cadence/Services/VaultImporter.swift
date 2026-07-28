@@ -155,7 +155,9 @@ enum VaultImporter {
                 name: snapshot.name,
                 defaultInstructor: snapshot.defaultInstructor,
                 colorHex: snapshot.colorHex,
-                sessions: snapshot.sessions.map(sessionBlock)
+                sessions: snapshot.sessions.map(sessionBlock),
+                termStart: snapshot.termStart,
+                termEnd: snapshot.termEnd
             )
             modelContext.insert(course)
             existing.append(course)
@@ -167,6 +169,8 @@ enum VaultImporter {
             || course.name != snapshot.name
             || course.defaultInstructor != snapshot.defaultInstructor
             || course.colorHex != snapshot.colorHex
+            || course.termStart != snapshot.termStart
+            || course.termEnd != snapshot.termEnd
             || !sessionsMatch(course.sessions, snapshot.sessions)
         else { return }
 
@@ -175,6 +179,8 @@ enum VaultImporter {
         course.defaultInstructor = snapshot.defaultInstructor
         course.colorHex = snapshot.colorHex
         course.sessions = snapshot.sessions.map(sessionBlock)
+        course.termStart = snapshot.termStart
+        course.termEnd = snapshot.termEnd
         report.coursesUpdated += 1
     }
 
@@ -236,7 +242,9 @@ enum VaultImporter {
                     title: snapshot.title,
                     dueDate: snapshot.dueDate,
                     isComplete: snapshot.isComplete,
-                    completedDate: snapshot.completedDate
+                    completedDate: snapshot.completedDate,
+                    pointsEarned: snapshot.pointsEarned,
+                    pointsPossible: snapshot.pointsPossible
                 ))
                 report.deadlinesAdded += 1
                 continue
@@ -248,6 +256,8 @@ enum VaultImporter {
                 || existing.dueDate != snapshot.dueDate
                 || existing.isComplete != snapshot.isComplete
                 || existing.completedDate != snapshot.completedDate
+                || existing.pointsEarned != snapshot.pointsEarned
+                || existing.pointsPossible != snapshot.pointsPossible
                 || existing.courseCode != snapshot.courseCode
             else { continue }
 
@@ -256,6 +266,8 @@ enum VaultImporter {
             existing.dueDate = snapshot.dueDate
             existing.isComplete = snapshot.isComplete
             existing.completedDate = snapshot.completedDate
+            existing.pointsEarned = snapshot.pointsEarned
+            existing.pointsPossible = snapshot.pointsPossible
             report.deadlinesUpdated += 1
         }
 

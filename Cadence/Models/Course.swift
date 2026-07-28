@@ -38,13 +38,32 @@ final nonisolated class Course {
     /// Meeting blocks (lecture, recitation, lab, …), stored as a Codable value array.
     var sessions: [SessionBlock] = []
 
+    /// First and last day the course actually meets (docs/roadmap.md G6).
+    ///
+    /// Without these a course meets FOREVER: `SessionBlock` is weekday + time with no date
+    /// range, so last semester's lectures keep appearing on Today, keep driving the "next
+    /// class" countdown, and keep firing notifications. `nil` means "no term set", which
+    /// deliberately behaves exactly as before — an unbounded, always-active course — so
+    /// existing data needs no migration and nothing silently disappears from a user's
+    /// schedule the moment they update.
+    ///
+    /// Both are stored as an instant but compared by CALENDAR DAY (see
+    /// `AcademicCalendar.isWithinTerm`): "the term ends on the 12th" means the 12th is a
+    /// teaching day, not that it ends at midnight as the 12th begins.
+    ///
+    /// Optional and defaulted, so the CloudKit-eligible group's rules still hold.
+    var termStart: Date?
+    var termEnd: Date?
+
     init(
         id: UUID = UUID(),
         code: String = "",
         name: String = "",
         defaultInstructor: String = "",
         colorHex: String = "#808080",
-        sessions: [SessionBlock] = []
+        sessions: [SessionBlock] = [],
+        termStart: Date? = nil,
+        termEnd: Date? = nil
     ) {
         self.id = id
         self.code = code
@@ -52,5 +71,7 @@ final nonisolated class Course {
         self.defaultInstructor = defaultInstructor
         self.colorHex = colorHex
         self.sessions = sessions
+        self.termStart = termStart
+        self.termEnd = termEnd
     }
 }

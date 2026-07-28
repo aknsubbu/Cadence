@@ -140,7 +140,49 @@ struct AnalyticsView: View {
             StatTile(label: "Topics Logged", value: result.topicsLogged, icon: "brain.head.profile")
             StatTile(label: "Reviews Completed", value: result.reviewsCompleted, icon: "checkmark.circle")
             StatTile(label: "Deadlines Tracked", value: result.totalDeadlines, icon: "checklist")
+            gradeTile(result)
         }
+    }
+
+    /// Score across graded work.
+    ///
+    /// Shows an em dash, not "0%", when nothing has been marked yet. Zero is a real
+    /// score and would read as failing; the honest answer before anything is graded is
+    /// "we don't know". The subtitle names how many items it covers so the figure can't
+    /// be mistaken for a projected final grade — Cadence has no course-level category
+    /// weights, so it cannot compute one.
+    @ViewBuilder
+    private func gradeTile(_ result: CourseAnalyticsResult) -> some View {
+        let percent = result.gradePercent
+        CadenceCard {
+            VStack(alignment: .leading, spacing: CadenceSpacing.sm) {
+                HStack(spacing: CadenceSpacing.xs) {
+                    Image(systemName: "percent")
+                        .font(.caption)
+                        .foregroundStyle(CadenceColor.textTertiary)
+                        .accessibilityHidden(true)
+                    Text("Graded Work")
+                        .font(CadenceFont.caption)
+                        .foregroundStyle(CadenceColor.textSecondary)
+                }
+                Text(percent.map { String(format: "%.0f%%", $0) } ?? "\u{2014}")
+                    .font(CadenceFont.display)
+                    .monospacedDigit()
+                    .foregroundStyle(percent == nil ? CadenceColor.textTertiary : CadenceColor.textPrimary)
+                Text(result.gradedCount == 0
+                    ? "Nothing graded yet"
+                    : "\(format(result.pointsEarned))/\(format(result.pointsPossible)) across ^[\(result.gradedCount) item](inflect: true)")
+                    .font(.caption2)
+                    .foregroundStyle(CadenceColor.textTertiary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(percent.map { String(format: "Graded work: %.0f percent", $0) } ?? "Graded work: nothing graded yet")
+    }
+
+    /// Drops a trailing ".0" so whole-number scores read as "18/20", not "18.0/20.0".
+    private func format(_ value: Double) -> String {
+        value == value.rounded() ? String(Int(value)) : String(format: "%.1f", value)
     }
 
     // MARK: - Deadline outcomes

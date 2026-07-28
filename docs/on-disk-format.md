@@ -24,6 +24,25 @@ followed** (`VaultImporter`), which is what actually makes the philosophy true �
 it existed, cloning the vault onto a second Mac opened an empty app despite every
 record sitting on disk.
 
+### Vault-level files
+
+Two formats sit outside the per-course folders, under `<vault>/Cadence/`:
+
+- **`calendar.yaml`** — days on which no class meets (holidays, reading weeks). A public
+  holiday cancels every course at once, so duplicating it into each course folder would
+  mean editing five files to record one day off, with five chances to disagree. Dates are
+  plain `yyyy-MM-dd` parsed in the LOCAL time zone: these are day-only values compared
+  against the user's own calendar, and parsing as UTC would place `2026-11-26` on the 25th
+  for anyone west of Greenwich, suppressing the wrong day's classes. A malformed entry is
+  skipped rather than failing the file.
+
+      exclusions:
+        - date: "2026-11-26"
+          reason: Thanksgiving
+
+- **`Chats/*.md`** — persisted chat conversations, one markdown file each. Not covered in
+  detail here; see `Cadence/Services/AI/ChatArchive.swift`.
+
 ### Reader semantics
 
 - **Disk wins.** Where a file and the store disagree about the same record, the file
@@ -45,6 +64,23 @@ record sitting on disk.
   by value would mark every course dirty on every pass and commit an untouched vault.
 - **A malformed file is skipped and reported,** never swallowed and never fatal to the
   rest of the import — the user edited it by hand and needs to know it did not take.
+- **A malformed `termStart`/`termEnd` reads as "no term set"** rather than throwing. One
+  mistyped date should cost the term bounds, not make the whole course unreadable and drop
+  it out of the app.
+
+### Fields added after the formats were frozen
+
+Both are **omit-when-nil**, so a vault written before they existed round-trips
+byte-identically and needs no migration:
+
+| File | Field | Meaning |
+|---|---|---|
+| `course.yaml` | `termStart`, `termEnd` | First and last day the course meets, `yyyy-MM-dd`, both inclusive. Absent means unbounded — the pre-terms behaviour, where a course meets every week forever. |
+| `deadlines.json` | `pointsEarned`, `pointsPossible` | Marks earned and available. `pointsPossible` without `pointsEarned` is the normal state of an assignment that has a total but hasn't been marked; it is deliberately **not** the same as a score of zero, and analytics excludes it rather than averaging it in. |
+
+There are no course-level category weights (`homework: 30%`), so Cadence can report a
+percentage across graded work but cannot project a final grade. That is a data-model gap,
+not a rendering one.
 
 The file-derived models (`NoteIndex`, `ResourceItem`) are **not** covered here —
 they are caches rebuilt *from* files, never serialized *to* their own files.
