@@ -152,7 +152,7 @@ struct ScheduleView: View {
                 .overlay(
                     Text("Drop to import courses")
                         .font(.headline)
-                        .foregroundStyle(CadenceColor.accent)
+                        .foregroundStyle(CadenceColor.accentText)
                 )
                 .padding(8)
                 .allowsHitTesting(false)

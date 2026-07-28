@@ -37,7 +37,7 @@ struct NextClassIndicatorView: View {
         HStack(spacing: 8) {
             Image(systemName: "clock.fill")
                 .font(.caption)
-                .foregroundStyle(CadenceColor.accent)
+                .foregroundStyle(CadenceColor.accentText)
             Text(compactText(outcome))
                 .font(.system(.footnote, design: .default, weight: .semibold))
                 .foregroundStyle(CadenceColor.textPrimary)

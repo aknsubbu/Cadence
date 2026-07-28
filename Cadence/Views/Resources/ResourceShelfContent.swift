@@ -71,7 +71,15 @@ struct ResourceShelfContent: View {
         }
         .overlay(dropOverlay)
         .quickLookPreview($quickLookURL)
+        // `.focusable()` is here only so `.onKeyPress(.space)` can reach Quick Look.
+        // Being the sole focusable thing on the screen, it takes focus on appear and
+        // AppKit draws its focus ring around the ENTIRE shelf pane — a full-bleed
+        // rectangle that tells the user nothing (what's actually selected is the
+        // file tile, which draws its own accent border). It was merely dim when the
+        // ring rendered in the default system blue; in the app's own accent it's a
+        // red frame around the whole screen.
         .focusable()
+        .focusEffectDisabled()
         .onKeyPress(.space) {
             showQuickLook(for: selectedFilePath)
             return .handled
@@ -178,7 +186,7 @@ struct ResourceShelfContent: View {
                 .overlay(
                     Text("Drop to add to \(course.code)")
                         .font(.headline)
-                        .foregroundStyle(CadenceColor.accent)
+                        .foregroundStyle(CadenceColor.accentText)
                 )
                 .padding(8)
                 .allowsHitTesting(false)

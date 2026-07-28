@@ -128,7 +128,7 @@ struct VersionControlSettingsSection: View {
     private func errorRow(_ error: String) -> some View {
         LabeledContent("") {
             Label(error, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(CadenceColor.accent)
+                .foregroundStyle(CadenceColor.accentText)
                 .labelStyle(.titleAndIcon)
                 .multilineTextAlignment(.trailing)
                 .font(.footnote)

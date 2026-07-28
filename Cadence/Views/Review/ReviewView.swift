@@ -46,6 +46,12 @@ struct ReviewView: View {
 
     var body: some View {
         content
+            // Without this the empty states size to their own content, so
+            // `.background(ground)` painted a dark rectangle the size of the
+            // message and left the rest of the pane on the default window
+            // background — the empty state read as a stray box floating in the
+            // middle of the screen rather than as an empty screen.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .navigationTitle("Review")
             .background(CadenceColor.ground)
     }

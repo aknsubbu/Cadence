@@ -208,19 +208,29 @@ struct WeeklyScheduleGrid: View {
             VStack(spacing: 1) {
                 Text(day.shortName)
                     .font(CadenceFont.denseEmphasized)
-                    .foregroundStyle(isToday ? CadenceColor.accent : CadenceColor.textPrimary)
+                    .foregroundStyle(isToday ? CadenceColor.accentText : CadenceColor.textPrimary)
                 if isToday {
                     Text("Today")
                         .font(CadenceFont.dense)
-                        .foregroundStyle(CadenceColor.accent.opacity(0.8))
+                        .foregroundStyle(CadenceColor.accentText.opacity(0.8))
                 }
             }
             .frame(height: headerHeight)
             .frame(maxWidth: .infinity)
-            .background(isToday ? CadenceColor.accentWash : Color.clear)
+            // A NEUTRAL lift, not `accentWash`. Washing the whole today column in
+            // red put the app's urgency color behind an ordinary Tuesday, where it
+            // competed with the red now-line and with any red-tinted course block
+            // for the same meaning. "Today" is carried by the accent *text* and the
+            // now-line; the column just sits one step forward.
+            .background(isToday ? CadenceColor.surfaceRaised : Color.clear)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(isToday ? CadenceColor.accent : CadenceColor.border)
+                    .frame(height: isToday ? 2 : 1)
+            }
 
             ZStack(alignment: .topLeading) {
-                (isToday ? CadenceColor.surfaceCard.opacity(0.5) : Color.clear)
+                (isToday ? CadenceColor.surfaceToday : Color.clear)
                     .frame(height: gridHeight)
 
                 ForEach(hourMarks, id: \.self) { minute in
@@ -299,13 +309,24 @@ struct WeeklyScheduleGrid: View {
                         .fill(CadenceColor.surfaceCardHover)
                     // Tinted from Course.colorHex (spec §3.1).
                     RoundedRectangle(cornerRadius: CadenceRadius.block, style: .continuous)
-                        .fill(Color(hex: session.colorHex).opacity(0.22))
+                        .fill(Color(hex: session.colorHex).opacity(0.20))
                 }
             )
+            // A full 1.5pt saturated stroke on every side of every block turned a
+            // normal week into a grid of hard-outlined rectangles that read louder
+            // than the content inside them. The course color identifies the block
+            // just as well from a solid leading edge, with a hairline of the same
+            // hue holding the shape — the pattern native calendar apps use.
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(Color(hex: session.colorHex))
+                    .frame(width: 3)
+            }
             .overlay(
                 RoundedRectangle(cornerRadius: CadenceRadius.block, style: .continuous)
-                    .strokeBorder(Color(hex: session.colorHex), lineWidth: 1.5)
+                    .strokeBorder(Color(hex: session.colorHex).opacity(0.45), lineWidth: 1)
             )
+            .clipShape(RoundedRectangle(cornerRadius: CadenceRadius.block, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

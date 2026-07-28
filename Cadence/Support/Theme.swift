@@ -50,6 +50,11 @@ enum CadenceColor {
 
     /// Near-black app ground (design token: body background #0a0a0b).
     static let ground = Color(hex: "#0a0a0b")
+    /// One step BELOW a card: the trough a card's own content sits in (list wells,
+    /// grid gutters, code blocks). The mockup carries this step (#131217); the
+    /// Swift tokens jumped straight from `ground` to `surfaceRaised`, which is why
+    /// recessed areas had to borrow a card color and read as floating panels.
+    static let surfaceSunken = Color(hex: "#131217")
     /// Sidebar / toolbar-level surface.
     static let surfaceRaised = Color(hex: "#1b1a1e")
     /// Card / panel surface (schedule grid blocks, Today cards, settings groups).
@@ -58,6 +63,10 @@ enum CadenceColor {
     /// ON a card (grade buttons, analytics bar troughs), and the fill a plain card
     /// moves to on hover.
     static let surfaceCardHover = Color(hex: "#232228")
+    /// A translucent "this is the current column/row" lift, for the schedule grid's
+    /// today column. Deliberately hueless: `accentWash` used to do this job, which
+    /// put the urgency red behind an ordinary weekday.
+    static let surfaceToday = Color.white.opacity(0.04)
 
     // MARK: Accent
 
@@ -66,10 +75,23 @@ enum CadenceColor {
     /// NOT a status color — "this is overdue" is `danger`, not this. The two were
     /// the same value historically, which made an urgent deadline and a normal
     /// accented control indistinguishable.
+    ///
+    /// FILL ROLE ONLY. This is the design system's accent-500, chosen against the
+    /// system's LIGHT ground; on this app's near-black ground it lands at ~3.3:1 —
+    /// enough for chrome (2pt rules, focus strokes, a solid button carrying white
+    /// text) and not enough for anything a user has to read. For accent-colored
+    /// text or an icon on a dark surface, use `accentText`.
     static let accent = Color(hex: "#ec3013")
+    /// The accent for TEXT AND ICONS on a dark surface — the design system's
+    /// accent-400 (#ff9783), which its own guidance names as the step to move to
+    /// "on a dark one". ~9:1 on `ground`, ~8:1 on `surfaceCard`.
+    ///
+    /// Every accent-colored glyph in the app used to be `accent` itself, i.e. below
+    /// the 4.5:1 body-text floor on every surface it appeared on.
+    static let accentText = Color(hex: "#ff9783")
     /// Accent tint for hover on a dark ground.
     static let accentHover = Color(hex: "#ff6a52")
-    /// Accent pressed tint.
+    /// Accent pressed tint (design system's accent-600).
     static let accentPressed = Color(hex: "#dd2b0f")
     /// Low-opacity accent wash for selected/active fills.
     static let accentWash = Color(hex: "#ec3013").opacity(0.16)
@@ -116,7 +138,13 @@ enum CadenceColor {
 /// `.system(size: 10.5)` call sites did not.
 enum CadenceFont {
     /// Screen-level heading, shown inside the content area (not the window title).
-    static let pageTitle = Font.system(.title2, weight: .bold)
+    ///
+    /// `.title` rather than `.title2`: at `.title2` the screen heading was the same
+    /// size as `display` (the countdown readout) and only one step above a card's
+    /// own `sectionTitle`, so a full-window screen opened with no clear top of the
+    /// hierarchy. This is the one piece of display-grade type the design direction
+    /// asks for.
+    static let pageTitle = Font.system(.title, weight: .bold)
     /// A card or major section's heading.
     static let sectionTitle = Font.system(.headline, weight: .semibold)
     /// A card header's small bold label ("Deadlines Due", "Course Breakdown").

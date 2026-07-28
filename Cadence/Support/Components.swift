@@ -247,13 +247,13 @@ struct ScreenHeader<Trailing: View>: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: CadenceSpacing.md) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: CadenceSpacing.xs) {
                 Text(title)
                     .font(CadenceFont.pageTitle)
                     .foregroundStyle(CadenceColor.textPrimary)
                 if let subtitle {
                     Text(subtitle)
-                        .font(CadenceFont.caption)
+                        .font(CadenceFont.body)
                         .foregroundStyle(CadenceColor.textSecondary)
                 }
             }

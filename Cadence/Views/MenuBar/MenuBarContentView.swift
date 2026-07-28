@@ -61,7 +61,7 @@ struct MenuBarContentView: View {
     private var header: some View {
         HStack(spacing: 8) {
             Image(systemName: "graduationcap.fill")
-                .foregroundStyle(CadenceColor.accent)
+                .foregroundStyle(CadenceColor.accentText)
             Text("Cadence")
                 .font(.system(.headline, design: .default, weight: .bold))
                 .foregroundStyle(CadenceColor.textPrimary)
@@ -106,7 +106,7 @@ struct MenuBarContentView: View {
             Spacer()
             Text("\(count)")
                 .font(.system(.subheadline, weight: .bold))
-                .foregroundStyle(count > 0 ? CadenceColor.accent : CadenceColor.textTertiary)
+                .foregroundStyle(count > 0 ? CadenceColor.accentText : CadenceColor.textTertiary)
         }
     }
 

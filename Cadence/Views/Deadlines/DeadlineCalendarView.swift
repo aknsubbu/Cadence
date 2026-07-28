@@ -85,7 +85,7 @@ struct DeadlineCalendarView: View {
             }
             .buttonStyle(.plain)
             .font(.caption)
-            .foregroundStyle(CadenceColor.accent)
+            .foregroundStyle(CadenceColor.accentText)
 
             Button {
                 shiftMonth(by: -1)
@@ -157,7 +157,7 @@ struct DeadlineCalendarView: View {
         if !isInDisplayedMonth {
             CadenceColor.textTertiary
         } else if isToday {
-            CadenceColor.accent
+            CadenceColor.accentText
         } else {
             CadenceColor.textPrimary
         }
@@ -171,7 +171,7 @@ struct DeadlineCalendarView: View {
         case .completedOnly:
             Circle().fill(CadenceColor.textTertiary).frame(width: 4, height: 4)
         case .pending:
-            Circle().fill(CadenceColor.accent).frame(width: 4, height: 4)
+            Circle().fill(CadenceColor.accentText).frame(width: 4, height: 4)
         case .overdue:
             Circle().fill(CadenceColor.danger).frame(width: 4, height: 4)
         }

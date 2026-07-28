@@ -111,7 +111,7 @@ struct SessionBlockDetailView: View {
                 Image(systemName: "arrow.up.forward.app")
             }
             .buttonStyle(.plain)
-            .foregroundStyle(CadenceColor.accent)
+            .foregroundStyle(CadenceColor.accentText)
             .disabled(obsidianVaultName == nil)
             .help("Open in Obsidian")
         }

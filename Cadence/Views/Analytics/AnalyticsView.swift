@@ -31,7 +31,6 @@
 //  only channel — which is the standing rule for reserved status colors.
 //
 
-import Charts
 import SwiftData
 import SwiftUI
 
@@ -98,8 +97,14 @@ struct AnalyticsView: View {
                     }
                 }
                 .padding(CadenceSpacing.xl)
-                .frame(maxWidth: 820, alignment: .leading)
+                // Was `.frame(maxWidth: 820)`, which centered an 820pt column
+                // inside the detail pane while `.background(ground)` only covered
+                // the column — leaving a visibly lighter band of raw window
+                // background down the left of the screen. Every other section
+                // fills the pane, so this one now does too.
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -158,8 +163,13 @@ struct AnalyticsView: View {
                     .padding(CadenceSpacing.lg)
             } else {
                 VStack(alignment: .leading, spacing: CadenceSpacing.lg) {
-                    compositionBar(outcomes, total: total)
-                    outcomeChart(outcomes)
+                    // A one-segment strip says nothing the rows don't, and reads
+                    // as a stray colored rule across the card. Only earn its place
+                    // when there's an actual split to show.
+                    if outcomes.filter({ $0.count > 0 }).count > 1 {
+                        compositionBar(outcomes, total: total)
+                    }
+                    outcomeRows(outcomes, total: total)
                 }
                 .padding(CadenceSpacing.lg)
             }
@@ -189,45 +199,79 @@ struct AnalyticsView: View {
     }
 
     /// One directly-labeled row per outcome, on the deadline total's own scale.
-    private func outcomeChart(_ outcomes: [DeadlineOutcome]) -> some View {
-        Chart(outcomes) { outcome in
-            BarMark(
-                x: .value("Count", outcome.count),
-                y: .value("Outcome", outcome.label)
-            )
-            .foregroundStyle(outcome.status.color)
-            .cornerRadius(4)
-            .annotation(position: .trailing, alignment: .leading) {
-                Text("\(outcome.count)")
-                    .font(CadenceFont.metric)
-                    .monospacedDigit()
-                    // Values wear text tokens, never the series color.
-                    .foregroundStyle(CadenceColor.textSecondary)
-            }
-        }
-        .chartXAxis {
-            AxisMarks { _ in
-                AxisGridLine().foregroundStyle(CadenceColor.border)
-                AxisValueLabel().foregroundStyle(CadenceColor.textTertiary)
-            }
-        }
-        .chartYAxis {
-            AxisMarks(position: .leading) { value in
-                AxisValueLabel {
-                    if let label = value.as(String.self),
-                       let outcome = outcomes.first(where: { $0.label == label })
-                    {
-                        // The status symbol travels with the label, so the row is
-                        // identifiable without relying on the bar's hue.
-                        Label(label, systemImage: outcome.status.symbol)
-                            .font(CadenceFont.caption)
-                            .foregroundStyle(CadenceColor.textSecondary)
+    ///
+    /// WAS a `Chart` of horizontal `BarMark`s. Swift Charts positions a bar's
+    /// `.annotation(position: .trailing)` at the bar's end — which for a
+    /// zero-count outcome is the plot origin, so every "0" stacked up at the left
+    /// gutter and collided with the next row's axis label. With four outcomes and
+    /// usually at most one of them non-zero, that was the normal case, not an edge
+    /// case: the card rendered as a column of loose labels and stray digits.
+    ///
+    /// Hand-rolled rows keep everything the chart was meant to carry — one shared
+    /// scale, direct labels, the status symbol per row — and put the count in a
+    /// fixed trailing column where a zero has somewhere to sit.
+    private func outcomeRows(_ outcomes: [DeadlineOutcome], total: Int) -> some View {
+        VStack(spacing: CadenceSpacing.sm) {
+            ForEach(outcomes) { outcome in
+                HStack(spacing: CadenceSpacing.md) {
+                    Label {
+                        Text(outcome.label)
+                            .font(CadenceFont.body)
+                            .foregroundStyle(
+                                outcome.count > 0
+                                    ? CadenceColor.textPrimary
+                                    : CadenceColor.textTertiary
+                            )
+                    } icon: {
+                        Image(systemName: outcome.status.symbol)
+                            .font(.caption)
+                            .foregroundStyle(
+                                outcome.count > 0 ? outcome.status.color : CadenceColor.textQuaternary
+                            )
                     }
+                    .labelStyle(.titleAndIcon)
+                    .frame(width: 190, alignment: .leading)
+
+                    // The track is always full width, so an empty outcome still
+                    // reads as "zero out of the same scale" rather than as a
+                    // missing row.
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            // A trough is recessed, so it takes the sunken step.
+                            // `surfaceCardHover` is the ELEVATED step, which made
+                            // an empty track read as a raised light-gray bar —
+                            // exactly the thing a zero-count row shouldn't look
+                            // like.
+                            Capsule()
+                                .fill(CadenceColor.surfaceSunken)
+                            if outcome.count > 0 {
+                                Capsule()
+                                    .fill(outcome.status.color)
+                                    .frame(
+                                        width: max(
+                                            6,
+                                            proxy.size.width * CGFloat(outcome.count) / CGFloat(max(total, 1))
+                                        )
+                                    )
+                            }
+                        }
+                    }
+                    .frame(height: 8)
+
+                    Text("\(outcome.count)")
+                        .font(CadenceFont.metric)
+                        .monospacedDigit()
+                        // Values wear text tokens, never the series color.
+                        .foregroundStyle(
+                            outcome.count > 0 ? CadenceColor.textSecondary : CadenceColor.textQuaternary
+                        )
+                        .frame(width: 28, alignment: .trailing)
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(outcome.label)
+                .accessibilityValue("\(outcome.count) of \(total)")
             }
         }
-        .chartLegend(.hidden)
-        .frame(height: CGFloat(outcomes.count) * 34 + 30)
     }
 
     // MARK: - Data loading

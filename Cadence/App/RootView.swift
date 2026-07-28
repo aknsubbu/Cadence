@@ -30,8 +30,32 @@ import SwiftData
 import SwiftUI
 
 struct RootView: View {
-    @State private var selection: AppSection? = .today
+    /// The last section the user was on, persisted across launches. Relaunching
+    /// into "Today" regardless of where you were is fine for a landing screen but
+    /// wrong for the sections you actually work in — being dropped out of Library
+    /// or Review every launch is a small, repeated tax.
+    ///
+    /// Stored as the raw `String` because `@AppStorage` can't hold an optional
+    /// enum; `selection` below adapts it to the `AppSection?` the sidebar needs.
+    @AppStorage("shell.lastSection") private var lastSectionRaw = AppSection.today.rawValue
     @State private var isChatVisible = false
+
+    private var selection: Binding<AppSection?> {
+        Binding(
+            get: { AppSection(rawValue: lastSectionRaw) ?? .today },
+            // A nil selection (the user command-clicks the selected row) should
+            // leave the last section showing rather than blanking the detail pane.
+            set: {
+                if let new = $0 {
+                    lastSectionRaw = new.rawValue
+                }
+            }
+        )
+    }
+
+    private var currentSection: AppSection {
+        AppSection(rawValue: lastSectionRaw) ?? .today
+    }
 
     @Query(sort: \Deadline.dueDate) private var deadlines: [Deadline]
     @Query(sort: \Topic.nextReviewDate) private var topics: [Topic]
@@ -58,7 +82,7 @@ struct RootView: View {
             NavigationSplitView {
                 sidebar
             } detail: {
-                detail(for: selection ?? .today)
+                detail(for: currentSection)
                     .toolbar {
                         ToolbarItem {
                             Button {
@@ -96,7 +120,7 @@ struct RootView: View {
     }
 
     private var sidebar: some View {
-        List(selection: $selection) {
+        List(selection: selection) {
             ForEach(SidebarGroup.allCases) { group in
                 Section(group.title) {
                     ForEach(group.sections) { section in
@@ -129,7 +153,7 @@ struct RootView: View {
     @ViewBuilder
     private func detail(for section: AppSection) -> some View {
         switch section {
-        case .today: TodayView(selection: $selection)
+        case .today: TodayView(selection: selection)
         case .schedule: ScheduleView()
         case .deadlines: DeadlinesView()
         case .resources: ResourcesView()

@@ -122,7 +122,7 @@ struct SidebarChatView: View {
         VStack(spacing: 0) {
             HStack(spacing: CadenceSpacing.sm) {
                 Image(systemName: "bubble.left.and.text.bubble.right")
-                    .foregroundStyle(CadenceColor.accent)
+                    .foregroundStyle(CadenceColor.accentText)
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 0) {

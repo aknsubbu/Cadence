@@ -50,7 +50,7 @@ struct PendingWriteReviewCard: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: kindIcon)
-                .foregroundStyle(CadenceColor.accent)
+                .foregroundStyle(CadenceColor.accentText)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Proposed change")
                     .font(.caption)

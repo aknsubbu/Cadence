@@ -575,7 +575,7 @@ struct LibraryView: View {
             let afterOpen = remainder[remainder.index(after: openIndex)...]
             if let closeIndex = afterOpen.firstIndex(of: close) {
                 let matched = afterOpen[afterOpen.startIndex ..< closeIndex]
-                result = result + Text(String(matched)).bold().foregroundColor(CadenceColor.accent)
+                result = result + Text(String(matched)).bold().foregroundColor(CadenceColor.accentText)
                 remainder = afterOpen[afterOpen.index(after: closeIndex)...]
             } else {
                 result = result + Text(String(afterOpen))
