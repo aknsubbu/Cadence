@@ -1,8 +1,35 @@
-# Cadence
+<p align="center">
+  <img src="Cadence/Assets.xcassets/AppIcon.appiconset/icon_1024x1024.png" width="128" height="128" alt="Cadence app icon">
+</p>
 
-A native macOS study/schedule dashboard layered on top of plain markdown files. Cadence indexes a folder of course notes, resources, and metadata — it never owns your data. Everything the app knows can be read, edited, or reconstructed with nothing more than a text editor and `git`.
+<h1 align="center">Cadence</h1>
+<p align="center">A native macOS study/schedule dashboard built on top of the notes you already own.</p>
+
+<p align="center">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-macOS%2014%2B-black?style=flat-square">
+  <img alt="UI" src="https://img.shields.io/badge/UI-SwiftUI-orange?style=flat-square">
+  <img alt="Data" src="https://img.shields.io/badge/data-SwiftData%20%2B%20GRDB-blue?style=flat-square">
+  <img alt="AI" src="https://img.shields.io/badge/AI-local%20MLX%20%2B%20BYOK-8A2BE2?style=flat-square">
+  <img alt="Status" src="https://img.shields.io/badge/status-v1%20shipped%2C%20CloudKit%20pending-yellow?style=flat-square">
+</p>
+
+Cadence indexes a folder of course notes, resources, and metadata — it never owns your data. Everything the app knows can be read, edited, or reconstructed with nothing more than a text editor and `git`. Notes are still written in [Obsidian](https://obsidian.md); Cadence is the dashboard layered on top: schedule, deadlines, spaced-repetition review, hybrid search, and a vault-grounded AI chat, all reading from and writing back to plain files.
 
 Built with SwiftUI + SwiftData, targeting macOS 14+.
+
+<p align="center"><b>
+  <a href="#philosophy">Philosophy</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#ai-layer">AI layer</a> ·
+  <a href="#project-structure">Project structure</a> ·
+  <a href="#tech-stack">Tech stack</a> ·
+  <a href="#get-it-running">Get it running</a> ·
+  <a href="#testing">Testing</a> ·
+  <a href="#documentation">Documentation</a> ·
+  <a href="#known-gaps">Known gaps</a>
+</b></p>
+
+---
 
 ## Philosophy
 
@@ -90,24 +117,48 @@ Two SwiftData `ModelConfiguration`s back one container: a CloudKit-eligible grou
 | AI embeddings | [mlx-swift-lm](https://github.com/ml-explore/mlx-swift-lm) (in-process, Apple Silicon) |
 | AI chat | oMLX or any OpenAI-compatible endpoint, via `URLSession` |
 
-## Building
+## Get it running
 
-This is a plain `.xcodeproj` — no Swift Package Manager manifest at the root, no `swift build`/`swift test`.
+This is a plain `.xcodeproj` — no Swift Package Manager manifest at the root, no `swift build`/`swift test`. Full step-by-step instructions (including troubleshooting) live in [`docs/BUILDING.md`](docs/BUILDING.md); the essentials are below.
 
-```
+**Requirements:** macOS 14+ to run, a full Xcode 15+ install to build (`xcodebuild` fails against Command Line Tools alone), no Apple Developer account needed — the project signs "to run locally" automatically. Apple Silicon is recommended; the MLX-backed embedding pipeline requires it and Intel build/run is untested.
+
+### Option A — Xcode (recommended)
+
+```sh
 open Cadence.xcodeproj
 ```
 
-Then ⌘B to build, ⌘R to run, ⌘U to run the `CadenceTests` unit test target.
+Dependencies (GRDB, swift-markdown, Yams, mlx-swift-lm and its transitive graph) resolve automatically via Swift Package Manager the first time the project opens — this can take a few minutes. Then:
 
-`xcodebuild` requires a full Xcode install selected via `xcode-select`:
+| Action | Shortcut |
+|---|---|
+| Build | ⌘B |
+| Run | ⌘R |
+| Test (`CadenceTests`) | ⌘U |
 
-```
+### Option B — command line, build + install to `/Applications`
+
+```sh
+# One-time: point xcodebuild at a full Xcode install, not just the CLT.
 sudo xcode-select -s /Applications/Xcode.app
-xcodebuild -list -project Cadence.xcodeproj
+
+# Build a Release binary into a local ./build folder.
+xcodebuild -project Cadence.xcodeproj -scheme Cadence -configuration Release \
+  -derivedDataPath build clean build
+
+# Install it like any other Mac app.
+cp -R build/Build/Products/Release/Cadence.app /Applications/
 ```
 
-Dependencies (GRDB, swift-markdown, Yams, mlx-swift-lm and its transitive graph) resolve automatically via Swift Package Manager the first time Xcode opens the project. **The MLX-backed embedding pipeline requires Apple Silicon** — Intel-Mac build/run behavior is untested.
+The build is locally signed but not notarized by Apple, so the very first launch needs one Gatekeeper bypass — either right‑click `Cadence.app` in Finder → **Open** → **Open**, or:
+
+```sh
+xattr -cr /Applications/Cadence.app
+open /Applications/Cadence.app
+```
+
+After that first launch, Cadence opens normally like any other installed app — no repeat prompt.
 
 On first launch, Cadence prompts you to choose a vault folder (or create one) — there is no default path, no seeded school data. The app runs **unsandboxed** by deliberate design (see `VaultManager.swift`), which is what lets the git shell-out and free-form vault file access work without security-scoped bookmark ceremony.
 
@@ -127,6 +178,8 @@ Not covered by unit tests (by design, not oversight): the SwiftData model defini
 - [`docs/cadence-tracker-spec.md`](docs/cadence-tracker-spec.md) — the original v1 feature spec and sprint-by-sprint build plan. Note: the doc's internal copy still says "Courant Tracker" in places — the app was renamed to **Cadence** after this was written; treat Cadence as canonical.
 - [`docs/ai-features-spec.md`](docs/ai-features-spec.md) — the AI/RAG feature spec (chunking, hybrid search, chat, and the Tier 3 write-safety design not yet built).
 - [`docs/on-disk-format.md`](docs/on-disk-format.md) — the exact, frozen file formats (`course.yaml`, `deadlines.json`, `topics.json`, `reviews.jsonl`) that make "plain files are the source of truth" real, including which write/read directions currently exist.
+- [`docs/roadmap.md`](docs/roadmap.md) — the post-v1 goal list: what's verified done, what's in progress, and the open design questions behind each item.
+- [`docs/BUILDING.md`](docs/BUILDING.md) — detailed build, test, and `/Applications` install instructions, plus troubleshooting for stuck dependency resolution and Gatekeeper.
 - [`design/readme.md`](design/readme.md) — the standalone "Modernist" design-token system that `Support/Theme.swift`'s dark palette was hand-derived from (not consumed at build time).
 
 ## Known gaps
