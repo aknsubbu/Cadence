@@ -507,6 +507,24 @@ struct SidebarChatView: View {
 
     private var composer: some View {
         HStack(alignment: .bottom, spacing: CadenceSpacing.sm) {
+            Button {
+                attachFile()
+            } label: {
+                Image(systemName: "paperclip")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(CadenceColor.textSecondary)
+                    .frame(width: 30, height: 30)
+                    .background(
+                        RoundedRectangle(cornerRadius: CadenceRadius.control, style: .continuous)
+                            .fill(CadenceColor.surfaceCardHover)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(vaultManager.currentVaultURL == nil || session.isResponding)
+            .help("Attach a file from the vault")
+            .accessibilityLabel("Attach a file")
+
             TextField("Ask about your notes, or / to attach…", text: $inputText, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(CadenceFont.body)
@@ -602,6 +620,48 @@ struct SidebarChatView: View {
         // Renaming changes the filename slug, so the save also removes the old file
         // (see ChatArchive.save).
         persist()
+    }
+
+    /// Lets the user pick a file already inside the vault and pins it onto the next
+    /// message as a `/resource` directive — the SAME mechanism `/resource` typing already
+    /// uses (see `ChatSlashCommand.swift`'s header on why directives stay in the message
+    /// text: no separate per-turn context blob to persist). This is just a faster way to
+    /// produce that text than typing an exact vault-relative path from memory.
+    ///
+    /// Scoped to the vault root so the panel can't be used to point at an arbitrary file
+    /// outside it; `ResourceShelfService.vaultRelativePath` is still the actual boundary
+    /// enforcement (mirrors `ReadNoteTool`/`FileContentExtractor`), this just keeps the
+    /// panel from inviting a choice that would only fail afterward.
+    private func attachFile() {
+        guard let vaultURL = vaultManager.currentVaultURL else { return }
+
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.directoryURL = vaultURL
+        panel.prompt = "Attach"
+        panel.message = "Choose a file from the vault to attach to the chat."
+        guard panel.runModal() == .OK else { return }
+
+        // Collected rather than set-then-cleared per URL: a later successful attach in the
+        // same batch must not silently wipe an earlier failure's message out of `actionError`.
+        var outsideVault: [String] = []
+        for url in panel.urls {
+            guard let relativePath = ResourceShelfService.vaultRelativePath(for: url, vaultURL: vaultURL) else {
+                outsideVault.append(url.lastPathComponent)
+                continue
+            }
+            // Prepending is always correct regardless of what's already typed: directives
+            // are recognized only at the START of the message (leading-only, per
+            // ChatSlashCommand), and `parse` reads as many leading `/kind arg` tokens as it
+            // finds in sequence — so this just adds one more before whatever was there,
+            // whether that was other directives, a plain question, or nothing yet.
+            inputText = "/resource \"\(relativePath)\" " + inputText
+        }
+        if !outsideVault.isEmpty {
+            actionError = "Outside the vault, so not attached: \(outsideVault.joined(separator: ", "))."
+        }
     }
 
     // MARK: - Actions

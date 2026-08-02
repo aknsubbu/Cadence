@@ -27,8 +27,20 @@ enum ChatDirectiveResolver {
     /// of it.
     private static let bodyLimit = 12000
 
-    /// Resolves every directive into one block, in the order the user wrote them.
-    /// Returns an empty string when there are no directives.
+    /// Ceiling across ALL directives in one turn, not just one. `/note`/`/resource` are
+    /// each independently capped at `bodyLimit`, but the composer's attach picker allows
+    /// selecting several files in one click — three attached PDFs would otherwise stack to
+    /// ~36k characters of pinned context on top of `vaultContext`, retrieved RAG chunks,
+    /// and the full conversation history, all in the FIRST prompt. Fine against a
+    /// generous cloud context window; a hard failure against a local oMLX server, which
+    /// isn't guaranteed to have room for that. Three attachments' worth is a reasonable
+    /// multi-file turn; more than that gets a visible "omitted" note rather than a request
+    /// that silently fails or gets rejected by the provider.
+    private static let totalBodyLimit = bodyLimit * 3
+
+    /// Resolves every directive into one block, in the order the user wrote them, until the
+    /// aggregate budget (`totalBodyLimit`) runs out. Returns an empty string when there are
+    /// no directives.
     static func resolve(
         _ directives: [ChatSlashCommand.Directive],
         modelContext: ModelContext,
@@ -37,15 +49,28 @@ enum ChatDirectiveResolver {
         guard !directives.isEmpty else { return "" }
 
         var blocks: [String] = []
+        var runningTotal = 0
+        var omittedCount = 0
         for directive in directives {
+            guard runningTotal < totalBodyLimit else {
+                omittedCount += 1
+                continue
+            }
+            let block: String
             switch directive.kind {
             case .note:
-                blocks.append(await noteBlock(path: directive.argument, vaultURL: vaultURL))
+                block = await noteBlock(path: directive.argument, vaultURL: vaultURL)
             case .resource:
-                blocks.append(await resourceBlock(path: directive.argument, vaultURL: vaultURL))
+                block = await resourceBlock(path: directive.argument, vaultURL: vaultURL)
             case .course:
-                blocks.append(courseBlock(code: directive.argument, modelContext: modelContext))
+                block = courseBlock(code: directive.argument, modelContext: modelContext)
             }
+            blocks.append(block)
+            runningTotal += block.count
+        }
+        if omittedCount > 0 {
+            let plural = omittedCount == 1 ? "" : "s"
+            blocks.append("### \(omittedCount) more attachment\(plural) omitted — this turn's attachment budget was already spent.")
         }
         return blocks.joined(separator: "\n\n")
     }
@@ -63,27 +88,21 @@ enum ChatDirectiveResolver {
 
     // MARK: - Resource
 
-    /// Resources are arbitrary files, most of them binary (PDFs, slides, images). Text is
-    /// included; anything else is described rather than dumped as mojibake, so the model
-    /// knows the file exists and what it is without being fed garbage.
+    /// Resources are arbitrary files. `FileContentExtractor` (shared with the syllabus
+    /// deadline-extraction tool) reads `.md`/`.txt` directly and `.pdf` via PDFKit; any
+    /// other type — or a path that fails to resolve at all — comes back as a clear error
+    /// rather than mojibake, so the model knows the file exists and what it is without
+    /// being fed garbage. `FileContentExtractor` already truncates with its own visible
+    /// marker at its own cap, so no separate `truncate()` call is needed here (unlike
+    /// `noteBlock`, which still uses this file's own `bodyLimit`/`truncate`).
     private static func resourceBlock(path: String, vaultURL: URL?) async -> String {
-        guard let vaultURL else {
-            return "### Resource: \(path)\nNo vault is configured, so this file couldn't be read."
-        }
-        let url = vaultURL.appendingPathComponent(path)
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            return "### Resource: \(path)\nThis file isn't in the vault."
-        }
-
         let header = "### Resource: \(path)"
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-            return """
-            \(header)
-            This is a \(url.pathExtension.uppercased()) file, which can't be read as text. \
-            You can refer to it by name, but you haven't seen its contents.
-            """
+        do {
+            let text = try await FileContentExtractor.extract(vaultRelativePath: path, vaultURL: vaultURL)
+            return "\(header)\n\(text)"
+        } catch {
+            return "\(header)\n\(error.localizedDescription)"
         }
-        return "\(header)\n\(truncate(text))"
     }
 
     // MARK: - Course
