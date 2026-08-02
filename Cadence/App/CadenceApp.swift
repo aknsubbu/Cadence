@@ -42,6 +42,7 @@ struct CadenceApp: App {
     @State private var notificationManager: NotificationManager
     @State private var aiAvailability = AIAvailabilityManager()
     @State private var academicCalendar = AcademicCalendarStore()
+    @State private var coachRequests = CoachRequestBridge()
     private let modelContainer: SwiftData.ModelContainer
 
     init() {
@@ -111,6 +112,7 @@ struct CadenceApp: App {
                 .environment(notificationManager)
                 .environment(aiAvailability)
                 .environment(academicCalendar)
+                .environment(coachRequests)
                 // Populate an empty store from the vault's own files before anything
                 // else runs. This is the fresh-clone case: without it, cloning the vault
                 // onto a second Mac opens an empty app despite every course, deadline and

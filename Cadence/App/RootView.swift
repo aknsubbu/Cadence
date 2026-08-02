@@ -42,6 +42,8 @@ struct RootView: View {
     @State private var isChatVisible = false
     @State private var isPaletteVisible = false
 
+    @Environment(CoachRequestBridge.self) private var coachRequests
+
     private var selection: Binding<AppSection?> {
         Binding(
             get: { AppSection(rawValue: lastSectionRaw) ?? .today },
@@ -122,6 +124,15 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: isChatVisible)
+        // A request from outside the chat panel (e.g. the Resource Shelf's "Extract
+        // Deadlines…" action, spec §3.3) needs the panel open before SidebarChatView can
+        // mount and consume it — this is the one place that can react before the panel
+        // exists at all.
+        .onChange(of: coachRequests.pendingPrompt) { _, newValue in
+            if newValue != nil {
+                isChatVisible = true
+            }
+        }
         .overlay(alignment: .top) { paletteOverlay }
         // A zero-size hidden button is the least invasive way to own ⌘K from inside the
         // view hierarchy: a `Commands` scene modifier would need the shortcut plumbed
@@ -209,7 +220,7 @@ struct RootView: View {
     private func run(_ command: PaletteCommand) {
         isPaletteVisible = false
 
-        if let section = AppSection.allCases.first(where: { "section.\($0.rawValue)" == command.id }) {
+        if let section = AppSection.allCases.first(where: { command.id == "section.\($0.rawValue)" }) {
             selection.wrappedValue = section
             return
         }

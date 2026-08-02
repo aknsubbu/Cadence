@@ -48,6 +48,7 @@ struct SidebarChatView: View {
     @Environment(VaultManager.self) private var vaultManager
     @Environment(CalendarSyncManager.self) private var calendarSyncManager
     @Environment(VaultChangePublisher.self) private var changePublisher
+    @Environment(CoachRequestBridge.self) private var coachRequests
     @Environment(\.modelContext) private var modelContext
 
     @Query(sort: \Course.code) private var courses: [Course]
@@ -117,6 +118,30 @@ struct SidebarChatView: View {
             if availability.state == .unknown {
                 await availability.refresh(store: aiSettings)
             }
+        }
+        // `.task(id:)` fires both on first appearance (covers the panel being opened
+        // BECAUSE of this request — see RootView's `.onChange`) and on later changes
+        // while already open, so a request from the Resource Shelf works whether the
+        // panel was already showing or not. Sends immediately rather than just
+        // pre-filling the composer — this is a purpose-built action button, not a
+        // drafting aid, so a second manual step to confirm would be friction with no
+        // real review value (the model still can't write anything without the usual
+        // approve/reject gate).
+        //
+        // NOT SENT WHILE UNAVAILABLE. When `availability.state == .unavailable`, the body
+        // swaps `messageList`/`inputBar` out entirely for `unavailableState` — sending
+        // anyway would append a turn (including any resulting error) to a transcript
+        // that isn't on screen at all, a silent failure with no visible trace. `inputText`
+        // is still populated so the drafted request is sitting in the composer, ready to
+        // send, once the provider becomes reachable and the normal view returns.
+        .task(id: coachRequests.pendingPrompt) {
+            guard let prompt = coachRequests.pendingPrompt else { return }
+            coachRequests.pendingPrompt = nil
+            inputText = prompt
+            if case .unavailable = availability.state {
+                return
+            }
+            sendCurrentInput()
         }
     }
 

@@ -24,6 +24,7 @@ import UniformTypeIdentifiers
 struct ResourceShelfContent: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(VaultChangePublisher.self) private var changePublisher
+    @Environment(CoachRequestBridge.self) private var coachRequests
 
     let course: Course
     let vaultURL: URL
@@ -167,6 +168,9 @@ struct ResourceShelfContent: View {
                             Button("Open in Obsidian") { openInObsidian(item) }
                                 .disabled(obsidianVaultName == nil)
                         }
+                        if isPDF(item) {
+                            Button("Extract Deadlines…") { extractDeadlines(from: item) }
+                        }
                     }
                 }
             }
@@ -291,6 +295,47 @@ struct ResourceShelfContent: View {
     private var obsidianVaultName: String? {
         obsidianStore.effectiveVaultName(vaultURL: vaultURL)
     }
+
+    // MARK: - Deadline extraction (spec §3.3)
+
+    private func isPDF(_ item: ResourceItem) -> Bool {
+        item.fileType.lowercased() == "pdf"
+    }
+
+    /// Opens the Coach with the syllabus pre-attached and a task prompt instructing it to
+    /// enumerate every deadline and propose each one individually, via
+    /// `CoachRequestBridge` (see that file's header for why a shared environment object
+    /// rather than a direct call is needed here). Reuses `ProposeAddDeadlineTool`/the
+    /// existing `addDeadline` `PendingWriteKind` as-is — extraction is just the tool loop
+    /// calling that same tool several times in one turn, each producing its own review
+    /// card, nothing new needed on the write-safety side.
+    ///
+    /// TODAY'S DATE AND THE EXPECTED FORMAT ARE STATED EXPLICITLY, not left to the tool
+    /// schema's own "ISO-8601" description. `CoachToolDateParsing.parse` only accepts
+    /// ISO-ish shapes (full ISO-8601 or bare `yyyy-MM-dd`), never free text — a model that
+    /// emitted "October 1" verbatim from the syllabus would have every single proposal
+    /// throw and retry. Syllabi also routinely give dates with no year ("Oct 1"), which the
+    /// model has no way to infer correctly without today's date as an anchor — nothing else
+    /// in the system prompt currently states it.
+    private func extractDeadlines(from item: ResourceItem) {
+        let today = Self.isoDateFormatter.string(from: .now)
+        coachRequests.request("""
+        /resource "\(item.filePath)" This is a syllabus for \(course.code) — \(course.name). \
+        Today's date is \(today). Read the syllabus and find every deadline mentioned: \
+        problem sets, exams, papers, projects, presentations, anything with a due date. When \
+        a date has no year written, infer it from today's date and the syllabus's own term. \
+        List everything you find first, then call propose_add_deadline once for each one, \
+        using course code "\(course.code)" and a dueDate formatted exactly as YYYY-MM-DD.
+        """)
+    }
+
+    private static let isoDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = .current
+        return formatter
+    }()
 
     private func openInObsidian(_ item: ResourceItem) {
         guard let vaultName = obsidianVaultName,
