@@ -207,13 +207,18 @@ struct CoachToolLoop {
     ///   the registry is empty (the read-only path). If a tool call comes back but no
     ///   context was supplied, that call is reported to the model as an error observation
     ///   rather than crashing.
+    /// - Parameter onTextDelta: fired for each chunk of assistant TEXT as it streams in
+    ///   (never for tool-call argument fragments — see `ChatCompletionClient.streamComplete`).
+    ///   `nil` for callers that only want the final `TurnResult` (most tests); production
+    ///   passes `ChatSessionModel`'s turn-updating closure.
     @MainActor
     func run(
         messages: [ChatMessage],
         context: CoachToolContext? = nil,
-        temperature: Double? = nil
+        temperature: Double? = nil,
+        onTextDelta: (@MainActor (String) -> Void)? = nil
     ) async throws -> TurnResult {
-        try await drive(working: messages, activity: [], context: context, temperature: temperature)
+        try await drive(working: messages, activity: [], context: context, temperature: temperature, onTextDelta: onTextDelta)
     }
 
     /// Picks a paused turn back up after the review gate (spec §5).
@@ -236,11 +241,12 @@ struct CoachToolLoop {
         decisions: [WriteDecision],
         activity: [String] = [],
         context: CoachToolContext? = nil,
-        temperature: Double? = nil
+        temperature: Double? = nil,
+        onTextDelta: (@MainActor (String) -> Void)? = nil
     ) async throws -> TurnResult {
         var working = messages
         working.append(ChatMessage(role: .user, content: Self.decisionReport(decisions)))
-        return try await drive(working: working, activity: activity, context: context, temperature: temperature)
+        return try await drive(working: working, activity: activity, context: context, temperature: temperature, onTextDelta: onTextDelta)
     }
 
     /// The shared model ↔ tools cycle behind both `run` and `resume`.
@@ -249,14 +255,16 @@ struct CoachToolLoop {
         working initial: [ChatMessage],
         activity initialActivity: [String],
         context: CoachToolContext?,
-        temperature: Double?
+        temperature: Double?,
+        onTextDelta: (@MainActor (String) -> Void)?
     ) async throws -> TurnResult {
         var working = initial
         var activity = initialActivity
         let specs = tools.map(\.spec)
+        let onTextDelta = onTextDelta ?? { _ in }
 
         for _ in 0 ..< max(1, maxIterations) {
-            let outcome = try await client.complete(messages: working, tools: specs, temperature: temperature)
+            let outcome = try await client.streamComplete(messages: working, tools: specs, temperature: temperature, onTextDelta: onTextDelta)
 
             switch outcome {
             case let .text(text):
@@ -292,7 +300,7 @@ struct CoachToolLoop {
         }
 
         // Iteration budget exhausted: force a final answer with no tools on offer.
-        let final = try await client.complete(messages: working, tools: [], temperature: temperature)
+        let final = try await client.streamComplete(messages: working, tools: [], temperature: temperature, onTextDelta: onTextDelta)
         switch final {
         case let .text(text):
             return TurnResult(outcome: .message(text), activity: activity, messages: working)

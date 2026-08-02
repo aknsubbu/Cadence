@@ -112,6 +112,147 @@ struct OpenAICompatibleChatClient: ChatCompletionClient {
         return try Self.extractOutcome(from: data)
     }
 
+    /// Streaming variant: `stream: true`, then read the response as Server-Sent Events
+    /// (`data: {...}` lines, terminated by `data: [DONE]`) instead of one JSON blob.
+    ///
+    /// TOOL-CALL REASSEMBLY: OpenAI-compatible streaming sends `tool_calls` fragmented —
+    /// each delta names an `index` (which call in the batch) and carries only a sliver of
+    /// `function.arguments`; `id`/`function.name` typically arrive once, on the first delta
+    /// for that index. They're accumulated into `toolCallAccumulator` keyed by index and
+    /// only assembled into `ToolCall`s once the stream ends.
+    ///
+    /// CONTENT VS. TOOL CALLS: a delta carries `content` (text, which streams to
+    /// `onTextDelta`) or `tool_calls` (silent — no user-visible form until reassembled),
+    /// essentially never both for a well-behaved provider mid tool-choice=auto turn. No
+    /// attempt is made to guess which one "wins" if a provider ever sent both on the same
+    /// turn — content still streams to the UI, tool calls still get built; simpler than
+    /// trying to predict which is authoritative, and not a shape any provider in practice
+    /// produces here.
+    ///
+    /// 429 IS CHECKED BEFORE ANY BYTE OF THE BODY IS READ (same as `complete`): the HTTP
+    /// status line arrives before the SSE body does, so `RotatingAPIKeyChatClient`'s
+    /// rotate-on-429 catch always fires pre-stream — there is no "mid-stream 429" this
+    /// method can produce, which is what lets that wrapper reuse its non-streaming failover
+    /// logic unchanged (see that file's `streamComplete`).
+    func streamComplete(
+        messages: [ChatMessage],
+        tools: [ToolSpec],
+        temperature: Double?,
+        onTextDelta: @escaping @MainActor (String) -> Void
+    ) async throws -> ChatCompletionOutcome {
+        var body = Self.makeRequestBody(model: model, messages: messages, tools: tools, temperature: temperature)
+        body["stream"] = true
+        let payload = try JSONSerialization.data(withJSONObject: body)
+
+        var request = URLRequest(url: endpoint.appendingPathComponent("v1/chat/completions"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        if let apiKey, !apiKey.isEmpty {
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
+        request.httpBody = payload
+
+        let (bytes, response) = try await session.bytes(for: request)
+
+        guard let http = response as? HTTPURLResponse else {
+            throw ClientError.invalidResponse
+        }
+        if http.statusCode == 429 {
+            throw ClientError.rateLimited(retryAfterSeconds: Self.retryAfterSeconds(from: http))
+        }
+        guard (200 ..< 300).contains(http.statusCode) else {
+            var errorBody = ""
+            for try await line in bytes.lines {
+                errorBody += errorBody.isEmpty ? line : "\n\(line)"
+            }
+            throw ClientError.httpError(status: http.statusCode, body: errorBody)
+        }
+
+        var contentText = ""
+        var sawToolCalls = false
+        var toolCallAccumulator: [Int: PartialToolCall] = [:]
+
+        for try await line in bytes.lines {
+            guard line.hasPrefix("data:") else { continue }
+            let payloadText = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+            if payloadText == "[DONE]" {
+                break
+            }
+            guard let chunkData = payloadText.data(using: .utf8),
+                  let chunk = try? JSONDecoder().decode(StreamChunk.self, from: chunkData),
+                  let delta = chunk.choices.first?.delta
+            else { continue }
+
+            if let content = delta.content, !content.isEmpty {
+                contentText += content
+                await onTextDelta(content)
+            }
+            if let calls = delta.tool_calls {
+                sawToolCalls = true
+                for call in calls {
+                    var entry = toolCallAccumulator[call.index] ?? PartialToolCall()
+                    if let id = call.id {
+                        entry.id = id
+                    }
+                    if let name = call.function?.name {
+                        entry.name = name
+                    }
+                    if let argumentsPiece = call.function?.arguments {
+                        entry.arguments += argumentsPiece
+                    }
+                    toolCallAccumulator[call.index] = entry
+                }
+            }
+        }
+
+        if sawToolCalls {
+            let calls = toolCallAccumulator.sorted { $0.key < $1.key }.compactMap { _, entry in
+                entry.id.flatMap { id in entry.name.map { name in ToolCall(id: id, name: name, argumentsJSON: entry.arguments) } }
+            }
+            return .toolCalls(calls)
+        }
+        guard !contentText.isEmpty else {
+            throw ClientError.noChoices
+        }
+        return .text(contentText)
+    }
+
+    private struct PartialToolCall {
+        var id: String?
+        var name: String?
+        var arguments: String = ""
+    }
+
+    /// Decode target for one `data:` line's JSON payload — the streaming-response shape,
+    /// distinct from `CompletionResponse`'s non-streaming `message` shape. Every field is
+    /// optional: a given delta typically carries only `content` OR `tool_calls`, and even
+    /// within `tool_calls`, `id`/`function.name` arrive once while `function.arguments`
+    /// arrives fragmented across many deltas.
+    private struct StreamChunk: Decodable {
+        struct Choice: Decodable {
+            struct Delta: Decodable {
+                struct ToolCallDelta: Decodable {
+                    struct FunctionDelta: Decodable {
+                        let name: String?
+                        let arguments: String?
+                    }
+
+                    let index: Int
+                    let id: String?
+                    let function: FunctionDelta?
+                }
+
+                let content: String?
+                let tool_calls: [ToolCallDelta]?
+            }
+
+            let delta: Delta
+        }
+
+        let choices: [Choice]
+    }
+
     /// Parses the `Retry-After` header (case-insensitive lookup, per HTTP semantics —
     /// `HTTPURLResponse.value(forHTTPHeaderField:)` already handles that). Per Groq's
     /// docs this is always a plain integer/fractional second count for rate limits

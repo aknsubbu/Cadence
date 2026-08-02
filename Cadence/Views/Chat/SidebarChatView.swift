@@ -306,6 +306,13 @@ struct SidebarChatView: View {
             .onChange(of: session.turns.count) { _, _ in
                 scrollToBottom(proxy)
             }
+            // Streaming grows the LAST turn's content in place without changing `turns
+            // .count` (see `ChatSessionModel.appendStreamingDelta`) — without this, the
+            // view scrolls to the turn once when it's created and then stops following it
+            // as the answer keeps growing past the visible area.
+            .onChange(of: session.turns.last?.content) { _, _ in
+                scrollToBottom(proxy)
+            }
             .onChange(of: pendingWrites.count) { _, _ in
                 scrollToBottom(proxy)
             }

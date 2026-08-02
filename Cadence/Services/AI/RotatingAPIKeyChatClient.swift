@@ -121,6 +121,44 @@ struct RotatingAPIKeyChatClient: ChatCompletionClient {
         throw OpenAICompatibleChatClient.ClientError.rateLimited(retryAfterSeconds: soonestRetryAfter)
     }
 
+    /// Streaming counterpart to `complete`, with the SAME rotate-on-429 logic and no extra
+    /// bookkeeping for "did a delta already reach the UI" — none is needed. A 429 is always
+    /// detected against the HTTP response line, before `OpenAICompatibleChatClient
+    /// .streamComplete` reads a single byte of the SSE body (see that method's header), so
+    /// every `.rateLimited` this catches is inherently pre-stream and safe to rotate past.
+    /// Any OTHER error — including one that surfaces mid-stream, after `onTextDelta` has
+    /// already fired for this turn — is already excluded from this catch clause (rotation
+    /// is scoped to rate limits only, per this file's header) and propagates immediately:
+    /// exactly the "mid-stream failure is terminal for that turn" contract, for free.
+    func streamComplete(
+        messages: [ChatMessage],
+        tools: [ToolSpec],
+        temperature: Double?,
+        onTextDelta: @escaping @MainActor (String) -> Void
+    ) async throws -> ChatCompletionOutcome {
+        guard !apiKeys.isEmpty else {
+            let client = OpenAICompatibleChatClient(endpoint: endpoint, model: model, apiKey: nil, session: session)
+            return try await client.streamComplete(messages: messages, tools: tools, temperature: temperature, onTextDelta: onTextDelta)
+        }
+
+        let order = tryOrder()
+        var soonestRetryAfter: Double?
+
+        for key in order {
+            let client = OpenAICompatibleChatClient(endpoint: endpoint, model: model, apiKey: key, session: session)
+            do {
+                return try await client.streamComplete(messages: messages, tools: tools, temperature: temperature, onTextDelta: onTextDelta)
+            } catch let OpenAICompatibleChatClient.ClientError.rateLimited(retryAfterSeconds) {
+                let cooldown = retryAfterSeconds ?? Self.defaultCooldownWhenNoRetryAfterHeader
+                cooldownStore.setCooldown(until: Date().addingTimeInterval(cooldown), provider: provider.rawValue, key: key)
+                soonestRetryAfter = [soonestRetryAfter, retryAfterSeconds].compactMap { $0 }.min()
+                continue
+            }
+        }
+
+        throw OpenAICompatibleChatClient.ClientError.rateLimited(retryAfterSeconds: soonestRetryAfter)
+    }
+
     /// Keys not currently cooling down, in configured priority order, followed by any
     /// still-cooling keys (also in order) so a call still gets attempted — with an
     /// up-to-date cooldown recorded — rather than failing outright if every key happens

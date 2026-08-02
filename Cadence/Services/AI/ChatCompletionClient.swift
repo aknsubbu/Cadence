@@ -72,6 +72,23 @@ protocol ChatCompletionClient: Sendable {
         tools: [ToolSpec],
         temperature: Double?
     ) async throws -> ChatCompletionOutcome
+
+    /// Streaming variant of `complete`. `onTextDelta` fires once per chunk of assistant
+    /// TEXT as it arrives — never for tool-call argument fragments, which have no
+    /// user-visible form until they're fully reassembled into the returned
+    /// `ChatCompletionOutcome`. `@MainActor` because every real caller (`ChatSessionModel`)
+    /// updates `@Observable` UI state from it; the protocol bakes that in so conformers
+    /// don't each have to decide how to hop back to the main actor per delta.
+    ///
+    /// Still returns the full `ChatCompletionOutcome` on completion — callers that only
+    /// want the final result (or a conformer with nothing to stream) can ignore the deltas
+    /// entirely, which is exactly what the default implementation below does in reverse.
+    func streamComplete(
+        messages: [ChatMessage],
+        tools: [ToolSpec],
+        temperature: Double?,
+        onTextDelta: @escaping @MainActor (String) -> Void
+    ) async throws -> ChatCompletionOutcome
 }
 
 extension ChatCompletionClient {
@@ -88,6 +105,24 @@ extension ChatCompletionClient {
         case .toolCalls:
             throw ChatCompletionError.unexpectedToolCalls
         }
+    }
+
+    /// Default: deliver the whole answer as one delta once the blocking `complete` call
+    /// returns. Every conformer gets a working `streamComplete` for free; only
+    /// `OpenAICompatibleChatClient` (and its `RotatingAPIKeyChatClient` wrapper) override
+    /// this with real token-by-token streaming — `FakeChatCompletionClient` and any future
+    /// test double keep compiling and behaving sensibly unchanged.
+    func streamComplete(
+        messages: [ChatMessage],
+        tools: [ToolSpec],
+        temperature: Double?,
+        onTextDelta: @escaping @MainActor (String) -> Void
+    ) async throws -> ChatCompletionOutcome {
+        let outcome = try await complete(messages: messages, tools: tools, temperature: temperature)
+        if case let .text(text) = outcome {
+            await onTextDelta(text)
+        }
+        return outcome
     }
 }
 

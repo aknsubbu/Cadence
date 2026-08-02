@@ -117,6 +117,13 @@ final class ChatSessionModel {
     /// rather than one per card.
     private var decisions: [CoachToolLoop.WriteDecision] = []
 
+    /// The turn being built up by the current turn's streamed text deltas, if any. Set
+    /// before the loop starts and cleared on every exit path (`apply`, the `send`/
+    /// `resumeAfterGate` catch blocks) — never left dangling, since a stale id would make
+    /// the NEXT turn's first delta silently overwrite this one's row instead of starting
+    /// its own.
+    private var streamingTurnID: UUID?
+
     /// Clears the transcript, starting a fresh conversation.
     ///
     /// The session is already ephemeral (it resets on relaunch, per spec), but the
@@ -266,12 +273,44 @@ final class ChatSessionModel {
         // The loop with an empty registry makes one model call and returns its text —
         // exactly today's read-only behavior. With real tools it drives the ReAct cycle.
         let loop = CoachToolLoop(client: chatClient, tools: tools)
+        streamingTurnID = UUID()
         do {
-            let result = try await loop.run(messages: messages, context: toolContext, temperature: nil)
+            let result = try await loop.run(
+                messages: messages,
+                context: toolContext,
+                temperature: nil,
+                onTextDelta: { [weak self] delta in self?.appendStreamingDelta(delta) }
+            )
             apply(result, citations: citations, onPendingWrites: onPendingWrites)
         } catch {
+            discardStreamingTurn()
             turns.append(ChatTurn(role: .assistant, content: Self.errorMessage(for: error)))
         }
+    }
+
+    /// Appends one streamed chunk of assistant text to the in-progress turn, creating the
+    /// turn on its first delta rather than pre-appending an empty bubble before the model
+    /// has said anything (a turn that stays empty because this turn resolved straight to
+    /// `.pendingWrites` — no visible text at all — would otherwise leave a stray blank row).
+    private func appendStreamingDelta(_ delta: String) {
+        guard let id = streamingTurnID else { return }
+        if let index = turns.firstIndex(where: { $0.id == id }) {
+            let existing = turns[index]
+            turns[index] = ChatTurn(id: id, role: .assistant, content: existing.content + delta)
+        } else {
+            turns.append(ChatTurn(id: id, role: .assistant, content: delta))
+        }
+    }
+
+    /// Removes the in-progress streaming turn (if any content ever streamed for it) and
+    /// clears the id. Used before a path that supplies its own final turn — either an error
+    /// message or the `.pendingWrites` narration — so that final turn doesn't end up
+    /// stacked underneath a stray partial-text row.
+    private func discardStreamingTurn() {
+        if let id = streamingTurnID, let index = turns.firstIndex(where: { $0.id == id }) {
+            turns.remove(at: index)
+        }
+        streamingTurnID = nil
     }
 
     /// Records one turn's result: either the model's answer, or a paused review gate.
@@ -282,16 +321,37 @@ final class ChatSessionModel {
     ) {
         switch result.outcome {
         case let .message(reply):
-            turns.append(
-                ChatTurn(role: .assistant, content: reply, citations: citations, activity: result.activity)
+            // Finalize IN PLACE at the streaming turn's id when one exists, rather than
+            // appending a second turn — the streamed deltas already built this row up
+            // token by token; `reply` is the same text, just also carrying citations/
+            // activity, which only arrive once the turn is complete. Falls back to a plain
+            // append for a conformer that never streamed (no deltas ever fired, so no row
+            // exists yet) — the default `ChatCompletionClient.streamComplete` still fires
+            // once with the whole text, so this fallback path is defensive, not the norm.
+            let finalTurn = ChatTurn(
+                id: streamingTurnID ?? UUID(),
+                role: .assistant,
+                content: reply,
+                citations: citations,
+                activity: result.activity
             )
+            if let id = streamingTurnID, let index = turns.firstIndex(where: { $0.id == id }) {
+                turns[index] = finalTurn
+            } else {
+                turns.append(finalTurn)
+            }
+            streamingTurnID = nil
             discardPendingWrites()
 
         case let .pendingWrites(writes):
-            // The model produced tool calls, not prose, so there is no assistant text to
-            // show. A turn is still appended: without one the transcript jumps straight
-            // from the user's question to bare review cards, with nothing marking that the
-            // assistant acted at all. The line is app narration, hence `isSynthetic`.
+            // The model produced tool calls, not prose. Any stray streamed content from an
+            // intermediate tool-calling iteration (nonstandard, but not impossible) gets
+            // dropped along with the streaming turn — the narration below is the row that
+            // marks this turn, not leftover partial text. Without a turn here the
+            // transcript would jump straight from the user's question to bare review
+            // cards, with nothing marking that the assistant acted at all. The line is app
+            // narration, hence `isSynthetic`.
+            discardStreamingTurn()
             turns.append(
                 ChatTurn(
                     role: .assistant,
@@ -386,16 +446,19 @@ final class ChatSessionModel {
         defer { isResponding = false }
 
         let loop = CoachToolLoop(client: chatClient, tools: tools)
+        streamingTurnID = UUID()
         do {
             let result = try await loop.resume(
                 messages: messages,
                 decisions: batch,
                 activity: activity,
                 context: toolContext,
-                temperature: nil
+                temperature: nil,
+                onTextDelta: { [weak self] delta in self?.appendStreamingDelta(delta) }
             )
             apply(result, citations: citations, onPendingWrites: nil)
         } catch {
+            discardStreamingTurn()
             turns.append(ChatTurn(role: .assistant, content: Self.errorMessage(for: error)))
             discardPendingWrites()
         }

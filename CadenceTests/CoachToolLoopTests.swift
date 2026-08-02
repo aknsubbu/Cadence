@@ -379,4 +379,86 @@ struct CoachToolLoopTests {
         }
         #expect(text == "ok, what next?")
     }
+
+    // MARK: - Streaming
+
+    /// `FakeChatCompletionClient` never overrides `streamComplete`, so it runs on
+    /// `ChatCompletionClient`'s default implementation (call `complete`, then deliver the
+    /// whole answer as one delta). This confirms `run` actually threads `onTextDelta`
+    /// through to the client rather than silently dropping it — the seam the real
+    /// `OpenAICompatibleChatClient` token-by-token streaming plugs into.
+    @Test func runForwardsTextDeltasToTheCaller() async throws {
+        let client = FakeChatCompletionClient(responses: ["plain answer"])
+        let loop = CoachToolLoop(client: client, tools: [])
+        let deltas = Deltas()
+
+        let result = try await loop.run(
+            messages: [ChatMessage(role: .user, content: "hi")],
+            onTextDelta: { deltas.record($0) }
+        )
+
+        guard case let .message(text) = result.outcome else {
+            Issue.record("Expected .message, got \(result.outcome)")
+            return
+        }
+        #expect(text == "plain answer")
+        #expect(deltas.values == ["plain answer"])
+    }
+
+    /// A tool-calling turn's `.toolCalls` outcome carries no text — the default
+    /// `streamComplete` only calls `onTextDelta` for the `.text` case — so no delta should
+    /// fire while the model is still deciding to call a tool, only once it produces its
+    /// final answer on the next iteration.
+    @Test func toolCallingIterationsProduceNoTextDeltas() async throws {
+        let readTool = FakeReadTool()
+        let client = FakeChatCompletionClient(outcomes: [
+            .toolCalls([call("read_tool")]),
+            .text("final answer"),
+        ])
+        let loop = CoachToolLoop(client: client, tools: [readTool])
+        let deltas = Deltas()
+
+        let result = try await loop.run(
+            messages: [ChatMessage(role: .user, content: "q")],
+            context: makeContext(),
+            onTextDelta: { deltas.record($0) }
+        )
+
+        guard case let .message(text) = result.outcome else {
+            Issue.record("Expected .message, got \(result.outcome)")
+            return
+        }
+        #expect(text == "final answer")
+        #expect(deltas.values == ["final answer"])
+    }
+
+    @Test func resumeForwardsTextDeltasToTheCaller() async throws {
+        let client = FakeChatCompletionClient(outcomes: [.text("ok, what next?")])
+        let loop = CoachToolLoop(client: client, tools: [FakeWriteTool()])
+        let deltas = Deltas()
+
+        let resumed = try await loop.resume(
+            messages: [ChatMessage(role: .user, content: "earlier")],
+            decisions: [],
+            context: makeContext(),
+            onTextDelta: { deltas.record($0) }
+        )
+
+        guard case let .message(text) = resumed.outcome else {
+            Issue.record("Expected .message, got \(resumed.outcome)")
+            return
+        }
+        #expect(text == "ok, what next?")
+        #expect(deltas.values == ["ok, what next?"])
+    }
+}
+
+/// `onTextDelta` is `@MainActor`-isolated; a small `@MainActor` recorder keeps the tests
+/// above simple `Task`/`await`-free call sites instead of hopping actors inline.
+@MainActor
+private final class Deltas {
+    private(set) var values: [String] = []
+    func record(_ value: String) {
+        values.append(value)
+    }
 }

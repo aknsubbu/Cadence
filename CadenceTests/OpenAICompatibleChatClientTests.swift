@@ -455,6 +455,174 @@ struct OpenAICompatibleChatClientTests {
             _ = try await client.complete(messages: [ChatMessage(role: .user, content: "hi")], temperature: nil)
         }
     }
+
+    // MARK: - Streaming
+
+    @Test func streamRequestSetsStreamTrueAndAcceptsEventStream() async throws {
+        reset()
+        StubURLProtocol.responseData = sse([
+            #"data: {"choices":[{"delta":{"content":"hi"}}]}"#,
+            "data: [DONE]",
+        ])
+
+        let client = try OpenAICompatibleChatClient(
+            endpoint: #require(URL(string: "http://127.0.0.1:9876")),
+            model: "test-model",
+            session: makeSession()
+        )
+
+        _ = try await client.streamComplete(
+            messages: [ChatMessage(role: .user, content: "hi")],
+            tools: [],
+            temperature: nil,
+            onTextDelta: { _ in }
+        )
+
+        let request = try #require(StubURLProtocol.lastRequest)
+        #expect(request.value(forHTTPHeaderField: "Accept") == "text/event-stream")
+        let body = try #require(request.httpBodyData())
+        let json = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(json["stream"] as? Bool == true)
+    }
+
+    @Test func streamAccumulatesContentDeltasIntoTheFinalTextAndFiresEachOne() async throws {
+        reset()
+        StubURLProtocol.responseData = sse([
+            #"data: {"choices":[{"delta":{"content":"Hel"}}]}"#,
+            #"data: {"choices":[{"delta":{"content":"lo, "}}]}"#,
+            #"data: {"choices":[{"delta":{"content":"world"}}]}"#,
+            "data: [DONE]",
+        ])
+
+        let client = try OpenAICompatibleChatClient(
+            endpoint: #require(URL(string: "http://127.0.0.1:9876")),
+            model: "test-model",
+            session: makeSession()
+        )
+
+        let deltas = Deltas()
+        let outcome = try await client.streamComplete(
+            messages: [ChatMessage(role: .user, content: "hi")],
+            tools: [],
+            temperature: nil,
+            onTextDelta: { deltas.record($0) }
+        )
+
+        #expect(outcome == .text("Hello, world"))
+        #expect(deltas.values == ["Hel", "lo, ", "world"])
+    }
+
+    @Test func streamReassemblesFragmentedToolCallArgumentsByIndex() async throws {
+        reset()
+        // OpenAI-style streaming: id/name arrive once on the tool call's first delta,
+        // `arguments` arrives split across many chunks, keyed back together by `index`.
+        StubURLProtocol.responseData = sse([
+            #"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"search_notes","arguments":"{\"que"}}]}}]}"#,
+            #"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"ry\":\""}}]}}]}"#,
+            #"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"backprop\"}"}}]}}]}"#,
+            "data: [DONE]",
+        ])
+
+        let client = try OpenAICompatibleChatClient(
+            endpoint: #require(URL(string: "http://127.0.0.1:9876")),
+            model: "test-model",
+            session: makeSession()
+        )
+
+        let outcome = try await client.streamComplete(
+            messages: [ChatMessage(role: .user, content: "find backprop")],
+            tools: [toolSpec()],
+            temperature: nil,
+            onTextDelta: { _ in Issue.record("A pure tool-call stream should never fire a text delta") }
+        )
+
+        guard case let .toolCalls(calls) = outcome else {
+            Issue.record("Expected .toolCalls, got \(outcome)")
+            return
+        }
+        #expect(calls.count == 1)
+        #expect(calls[0].id == "call_1")
+        #expect(calls[0].name == "search_notes")
+        #expect(calls[0].argumentsJSON == #"{"query":"backprop"}"#)
+    }
+
+    @Test func streamReassemblesMultipleInterleavedToolCallsByIndex() async throws {
+        reset()
+        StubURLProtocol.responseData = sse([
+            #"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"read_note","arguments":"{\"id\":1}"}}]}}]}"#,
+            #"data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"call_b","function":{"name":"search_notes","arguments":"{\"q\":2}"}}]}}]}"#,
+            "data: [DONE]",
+        ])
+
+        let client = try OpenAICompatibleChatClient(
+            endpoint: #require(URL(string: "http://127.0.0.1:9876")),
+            model: "test-model",
+            session: makeSession()
+        )
+
+        let outcome = try await client.streamComplete(
+            messages: [ChatMessage(role: .user, content: "hi")],
+            tools: [toolSpec()],
+            temperature: nil,
+            onTextDelta: { _ in }
+        )
+
+        guard case let .toolCalls(calls) = outcome else {
+            Issue.record("Expected .toolCalls, got \(outcome)")
+            return
+        }
+        #expect(calls.map(\.id) == ["call_a", "call_b"])
+    }
+
+    @Test func streamRateLimitedIsDetectedBeforeAnyDeltaFires() async throws {
+        reset()
+        StubURLProtocol.statusCode = 429
+        StubURLProtocol.responseHeaders = ["Retry-After": "3"]
+        StubURLProtocol.responseData = Data(#"{"error":"rate limit exceeded"}"#.utf8)
+
+        let client = try OpenAICompatibleChatClient(
+            endpoint: #require(URL(string: "http://127.0.0.1:9876")),
+            model: "test-model",
+            session: makeSession()
+        )
+
+        await #expect(throws: OpenAICompatibleChatClient.ClientError.self) {
+            _ = try await client.streamComplete(
+                messages: [ChatMessage(role: .user, content: "hi")],
+                tools: [],
+                temperature: nil,
+                onTextDelta: { _ in Issue.record("A 429 must be detected off the response header, before any SSE body is read") }
+            )
+        }
+    }
+
+    /// Joins fixture SSE lines the way a real server frames them: `\n\n`-separated events,
+    /// each an unadorned `data: ...` line (no `id:`/`event:` framing, which Groq/OpenAI
+    /// don't send for chat completions either).
+    private func sse(_ lines: [String]) -> Data {
+        Data((lines.joined(separator: "\n\n") + "\n\n").utf8)
+    }
+}
+
+/// `onTextDelta` is `@MainActor`-isolated, but `OpenAICompatibleChatClientTests` itself
+/// is not (unlike `ChatSessionModelTests`/`CoachToolLoopTests`), so a `@MainActor`
+/// recorder can't be constructed synchronously from these test bodies. A lock-backed
+/// `@unchecked Sendable` class instead — mirrors `FakeChatCompletionClient`'s own pattern
+/// for the same reason.
+private final class Deltas: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _values: [String] = []
+    var values: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _values
+    }
+
+    func record(_ value: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        _values.append(value)
+    }
 }
 
 /// `URLRequest.httpBody` is nil once handed to `URLSession` (it moves into an

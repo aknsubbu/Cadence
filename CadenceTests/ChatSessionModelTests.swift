@@ -47,6 +47,18 @@ struct ChatSessionModelTests {
         #expect(session.turns.last?.citations.map(\.id) == ["Lecture 3"])
     }
 
+    @Test func streamedDeltasBuildOneAssistantTurnInPlaceRatherThanAppendingPerDelta() async {
+        let session = ChatSessionModel()
+        let client = MultiDeltaFakeChatCompletionClient(deltas: ["Back", "prop is ", "gradient descent."])
+
+        await session.send("what is backprop?", chatClient: client) { _ in [] }
+
+        // Two turns total (user + one assistant) — not one assistant turn per delta.
+        #expect(session.turns.count == 2)
+        #expect(session.turns[1].role == .assistant)
+        #expect(session.turns[1].content == "Backprop is gradient descent.")
+    }
+
     @Test func userTurnNeverCarriesCitations() async {
         let session = ChatSessionModel()
         let client = FakeChatCompletionClient(responses: ["answer"])
@@ -513,6 +525,34 @@ private struct StubWriteTool: CoachTool {
 
     func run(argumentsJSON _: String, context _: CoachToolContext) async throws -> CoachToolResult {
         .pendingWrite(PendingWrite(kind: .addDeadline, payloadJSON: payloadJSON, summary: "Add deadline"))
+    }
+}
+
+/// A `ChatCompletionClient` whose `streamComplete` fires multiple deltas before
+/// resolving, unlike `FakeChatCompletionClient` (which relies on the protocol's default —
+/// one delta carrying the whole answer). Exercises `ChatSessionModel`'s in-place turn
+/// update across more than one delta, not just the trivial single-delta case.
+private struct MultiDeltaFakeChatCompletionClient: ChatCompletionClient {
+    let deltas: [String]
+
+    func complete(
+        messages _: [ChatMessage],
+        tools _: [ToolSpec],
+        temperature _: Double?
+    ) async throws -> ChatCompletionOutcome {
+        .text(deltas.joined())
+    }
+
+    func streamComplete(
+        messages _: [ChatMessage],
+        tools _: [ToolSpec],
+        temperature _: Double?,
+        onTextDelta: @escaping @MainActor (String) -> Void
+    ) async throws -> ChatCompletionOutcome {
+        for delta in deltas {
+            await onTextDelta(delta)
+        }
+        return .text(deltas.joined())
     }
 }
 
